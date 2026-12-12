@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+
+# Test inputs are full copies of third-party articles and PDFs (some paywalled or licensed).
+# They stay local; see test/pdfs/SOURCES.md and test/capture-all.sh to rebuild them.
+test/fixtures/
+test/pdfs/*.pdf
+test/out/

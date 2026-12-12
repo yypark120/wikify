@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>figs</title>
+<body style="font:12px sans-serif"><div id="out">running</div>
+<script type="module">
+import * as pdfjs from '../extension/vendor/pdfjs/pdf.min.mjs';
+import { pdfToInput } from '../extension/pdf-parse.mjs';
+pdfjs.GlobalWorkerOptions.workerSrc = '../extension/vendor/pdfjs/pdf.worker.min.mjs';
+const name = new URLSearchParams(location.search).get('f') || 'nber';
+const bytes = new Uint8Array(await (await fetch(`pdfs/${name}.pdf`)).arrayBuffer());
+const t0 = performance.now();
+const input = await pdfToInput(pdfjs, bytes, { fileName: name + '.pdf', standardFontDataUrl: new URL('../extension/vendor/pdfjs/standard_fonts/', location.href).href, makeCanvas: (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }) });
+const d = document.createElement('div'); d.innerHTML = input.html;
+const figs = [...d.querySelectorAll('figure')];
+document.getElementById('out').innerHTML = `<p id="done">${figs.length} figures in ${Math.round(performance.now() - t0)}ms</p>` +
+  figs.map((f) => `<div style="display:inline-block;width:280px;vertical-align:top;margin:4px;border:1px solid #ccc">${f.querySelector('img').outerHTML.replace('<img', '<img style="width:100%"')}<div>${(f.querySelector('figcaption')||{textContent:'(none)'}).textContent.slice(0,50)}</div></div>`).join('');
+</script>

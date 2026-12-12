@@ -1,0 +1,1096 @@
+// PDF -> article input for WikifyCore. Pure module: give it a pdf.js namespace
+// and the file bytes. Runs in the viewer page and in Node (test/run-pdf.mjs).
+//
+// PDFs carry positioned glyph runs, not structure, so this rebuilds it:
+// lines (from runs) -> drop running headers/footers/page numbers -> title,
+// authors, abstract -> headings (numbering, size, weight) -> paragraphs (gaps,
+// indents, short last lines) -> captions and reference lists.
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+const words = (s) => (String(s).match(/\S+/g) || []).length;
+const median = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+
+const BOLD = /bold|black|heavy|semibold|demibold|demi\b|-medi\b|medium|[-,_]bd\b|cmbx|-b$|\.b$/i;
+const ITALIC = /italic|oblique|cmti|-it\b|[-,_]i$|slanted/i;
+
+// ---------- inline math ----------
+// TeX and Word set math in dedicated fonts (CMMI/CMSY/CMEX, AMS, STIX/Cambria Math, MathPi...).
+// Runs in those fonts, plus the scripts and operators around them, are rebuilt as MathML.
+const MATHFONT = /(^|\+)(cmmi|cmsy|cmex|cmmib|cmbsy|msam|msbm|eufm|eusm|eurm|rsfs|lmmath|latinmodern-math|stix.*math|stixgeneral-italic|stixmath|cambria-?math|xits.*math|asana|texgyre\w*-math|newcm\w*math|mtmi|mtsy|mtex|rmtmi|txmi|txsy|txex|pxmi|pxsy|pxex|ntxmi|ntxsy|euclid|mathematicalpi|mathpi|mt-?extra|lucidanewmath|symbolmt|cmmi\d)/i;
+const BBFONT = /msbm|bbold|dsrom|doublestruck/i;
+const MATH_FUNCS = /^(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|det|dim|ker|deg|gcd|arg|min|max|sup|inf|lim|argmax|argmin|softmax|sigmoid|tr|diag|rank|sgn|var|cov|mod|Pr|Concat|MultiHead|Attention|FFN|LayerNorm|ReLU|relu|head)$/;
+const MO_MAP = { '-': '−', '*': '∗', "'": '′' };
+const BB = { C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ' };
+const mathEsc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const bbChar = (ch) => BB[ch] || (/[A-Z]/.test(ch) ? String.fromCodePoint(0x1D538 + ch.charCodeAt(0) - 65) : ch);
+const CAL = { B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ' };
+const calChar = (ch) => CAL[ch] || String.fromCodePoint(0x1D49C + ch.charCodeAt(0) - 65);
+const boldChar = (ch) => (/[A-Z]/.test(ch) ? String.fromCodePoint(0x1D400 + ch.charCodeAt(0) - 65) : /[a-z]/.test(ch) ? String.fromCodePoint(0x1D41A + ch.charCodeAt(0) - 97) : ch);
+
+function mathTokens(q) {
+  const out = [];
+  const upright = !MATHFONT.test(q.font || '') || /cmsy|cmex|msam/i.test(q.font || '');
+  const bb = BBFONT.test(q.font || '');
+  const bold = /cmbx|cmmib|bold/i.test(q.font || '');
+  for (const m of q.str.matchAll(/\p{L}+|\d+(?:\.\d+)?|:=|\S/gu)) {
+    const t = m[0];
+    if (/^\d/.test(t)) out.push(`<mn>${t}</mn>`);
+    else if (/^\p{L}/u.test(t)) {
+      if (bb) { out.push(...[...t].map((c) => `<mi>${bbChar(c)}</mi>`)); continue; }
+      if (bold) { out.push(...[...t].map((c) => `<mi>${boldChar(c)}</mi>`)); continue; }
+      if (/cmsy|cmbsy/i.test(q.font || '') && /^[A-Z]$/.test(t)) { out.push(`<mi>${calChar(t)}</mi>`); continue; }
+      if (t.length > 1 && (upright || MATH_FUNCS.test(t))) out.push(`<mi>${mathEsc(t)}</mi>`); // multi-letter: upright by default
+      else if (upright) out.push(...[...t].map((c) => `<mi mathvariant="normal">${mathEsc(c)}</mi>`));
+      else out.push(...[...t].map((c) => `<mi>${mathEsc(c)}</mi>`));
+    } else out.push(`<mo>${mathEsc(MO_MAP[t] || t)}</mo>`);
+  }
+  return out;
+}
+
+// parts (no spaces) -> MathML, using size and baseline to find scripts and stacked fractions
+function buildMath(ps, line) {
+  if (!ps.length) return '';
+  // top level: measure against the text line (a run may be all scripts, e.g. an inline fraction)
+  const refSize = line ? line.size : Math.max(...ps.map((q) => q.size));
+  const ref = line || ps.find((q) => q.size >= refSize * 0.95 && /[\p{L}\d]/u.test(q.str)) || ps.find((q) => q.size >= refSize * 0.95);
+  const lvl0 = (q) => (q.size >= refSize * 0.8 ? 0 : q.y > ref.y + refSize * 0.15 ? 1 : q.y < ref.y - refSize * 0.1 ? -1 : 0);
+  // radicals and big operators have unreliable baselines: they sit at the level of what follows
+  const levels = new Map(ps.map((q) => [q, lvl0(q)]));
+  for (let k = ps.length - 2; k >= 0; k--) if (/^[√∑∏∫]$/.test(ps[k].str.trim()) && ps[k].size < refSize * 0.8) levels.set(ps[k], levels.get(ps[k + 1]));
+  const lvl = (q) => levels.get(q);
+  const out = [];
+  let lastX1 = null;
+  for (let i = 0; i < ps.length;) {
+    if (lvl(ps[i]) === 0) {
+      out.push(...mathTokens(ps[i]));
+      lastX1 = ps[i].x + ps[i].w;
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < ps.length && lvl(ps[j]) !== 0) j++;
+    const run = ps.slice(i, j);
+    const ups = run.filter((q) => lvl(q) === 1), downs = run.filter((q) => lvl(q) === -1);
+    const span = (a) => [Math.min(...a.map((q) => q.x)), Math.max(...a.map((q) => q.x + q.w))];
+    let stacked = false;
+    if (ups.length && downs.length) { const [a0, a1] = span(ups), [b0, b1] = span(downs); stacked = Math.min(a1, b1) - Math.max(a0, b0) > 0; }
+    const attached = lastX1 !== null && span(run)[0] - lastX1 < refSize * 0.25 && out.length;
+    if (stacked && !attached) out.push(`<mfrac><mrow>${buildMath(ups)}</mrow><mrow>${buildMath(downs)}</mrow></mfrac>`);
+    else {
+      const base = out.length ? out.pop() : '<mrow></mrow>';
+      const sup = ups.length ? `<mrow>${buildMath(ups)}</mrow>` : '', sub = downs.length ? `<mrow>${buildMath(downs)}</mrow>` : '';
+      out.push(sup && sub ? `<msubsup>${base}${sub}${sup}</msubsup>` : sup ? `<msup>${base}${sup}</msup>` : `<msub>${base}${sub}</msub>`);
+    }
+    lastX1 = span(run)[1];
+    i = j;
+  }
+  // √ takes the next item
+  for (let k = out.length - 2; k >= 0; k--) if (out[k] === '<mo>√</mo>') out.splice(k, 2, `<msqrt>${out[k + 1]}</msqrt>`);
+  return out.join('');
+}
+
+// line parts -> html with inline math runs as <math>
+function partsToMathHtml(parts, plain, line) {
+  const opLike = (q) => /^[=+\-−×·∗/<>≤≥≈≠∈∉⊂⊆→↦±∼]+$/.test(q.str.trim());
+  const sp = (q) => !q.str.trim();
+  // math fonts, plus (for papers set in the text italic) a short italic letter carrying a script
+  // and the italic letters glued to it, e.g. f_k(k)
+  const seeds = new Set(parts.filter((q) => q.font && MATHFONT.test(q.font) && q.str.trim()));
+  // single italic or bold-upright letters only: two-letter words ("is", "of") are prose
+  const shortIt = (q) => (q.italic || /cmbx/i.test(q.font || '')) && /^\p{L}$/u.test(q.str.trim()) && !q.sup && !q.sub;
+  parts.forEach((q, i) => {
+    const n = parts[i + 1];
+    if (q.italic && /^\p{L}{1,2}$/u.test(q.str.trim()) && !q.sup && !q.sub && n && (n.sup || n.sub) && n.str.trim().length <= 8) seeds.add(q);
+  });
+  for (let i = 0; i < parts.length;) {
+    let j = i;
+    while (j < parts.length && (sp(parts[j]) || seeds.has(parts[j]) || shortIt(parts[j]) || parts[j].sup || parts[j].sub || /^[^\p{L}]{1,6}$/u.test(parts[j].str.trim()))) j++;
+    const chain = parts.slice(i, j);
+    if (chain.some((q) => seeds.has(q))) chain.filter(shortIt).forEach((q) => seeds.add(q));
+    i = Math.max(j, i + 1);
+  }
+  const isSeed = (q) => seeds.has(q);
+  const isJoin = (q) => !sp(q) && !isSeed(q) && (q.sup || q.sub || /^[^\p{L}]{1,6}$/u.test(q.str.trim()) && !/[.,;:!?]\s/.test(q.str) || MATH_FUNCS.test(q.str.trim()));
+  if (!parts.some(isSeed)) return null;
+  let html = '';
+  for (let i = 0; i < parts.length;) {
+    if (!isSeed(parts[i])) {
+      // a bracket or operator glued to the front of a math run joins it
+      let k = i;
+      while (k < parts.length && isJoin(parts[k]) && !/^[.,;:!?]$/.test(parts[k].str.trim())) k++;
+      const near = k < parts.length && parts[k].x != null && parts[k - 1] && parts[k - 1].x != null && parts[k].x - (parts[k - 1].x + parts[k - 1].w) < parts[k].size * 0.3;
+      if (k > i && k < parts.length && isSeed(parts[k]) && near) { /* fall through with run starting at i */ } else { html += plain(parts[i]); i++; continue; }
+    }
+    let j = i;
+    const run = [];
+    while (j < parts.length) {
+      const q = parts[j];
+      if (isSeed(q) || isJoin(q)) { run.push(q); j++; continue; }
+      if (sp(q)) { // keep spaces only between math pieces
+        let k = j + 1;
+        while (k < parts.length && sp(parts[k])) k++;
+        const last = run[run.length - 1];
+        const nx = parts[k];
+        if (k < parts.length && (isSeed(nx) || nx.sup || nx.sub || opLike(nx) || (last && opLike(last) && /^[\d.(−-]/.test(nx.str.trim()) && isJoin(nx)))) { j = k; continue; }
+      }
+      break;
+    }
+    // trailing sentence punctuation stays text
+    const tail = [];
+    while (run.length > 1 && /^[.,;:!?]+$/.test(run[run.length - 1].str.trim()) && !run[run.length - 1].sup && !run[run.length - 1].sub) tail.unshift(run.pop());
+    const mm = run.some((q) => /[\p{L}\d]/u.test(q.str)) ? buildMath(run, line) : '';
+    html += mm ? `<math><mrow>${mm}</mrow></math>` : run.map(plain).join('');
+    html += tail.map(plain).join('');
+    if (j < parts.length && sp(parts[j])) html += ' ';
+    i = j;
+  }
+  return html;
+}
+const KNOWN = /^((\d+(\.\d+)*\.?|[IVX]+\.?)\s+)?(abstract|introduction|background|related work|related literature|literature review|prior work|methods?|methodology|materials and methods|approach|model|experiments?|experimental setup|evaluation|results|results and discussion|discussion|analysis|conclusions?|conclusion and future work|future work|limitations|acknowledg(e)?ments?|references|bibliography|works cited|appendix( [a-z])?|appendices|supplementary (material|information)|summary|overview|preliminaries|data|dataset|study design|findings|implications|recommendations|executive summary|contents|table of contents)$/i;
+const REFS = /^((\d+(\.\d+)*\.?|[IVX]+\.?)\s+)?(references|bibliography|works cited|literature cited|references and notes)$/i;
+const NUMBERED = /^((?:\d+\.)*\d+\.?|[IVX]{1,6}\.|[A-H]\.)\s+(\S.*)$/;
+const CAP_STRICT = /^(S\d+\s+)?(fig(ure)?\.?|table|tab\.|algorithm|listing|exhibit|chart|box)\s*((?:[A-Z]\.?)?[\dIVX]+(\.\d+)?[a-z]?)\s*[.:|—–-]\s*/i;
+// "Exhibit 1 Comparison of ..." (no punctuation): only a short line whose title
+// starts with a capital, so wrapped prose like "Exhibit 2 for the ..." is not one.
+const CAP_LOOSE = /^(S\d+\s+)?([Ff]ig(?:ure)?\.?|FIG(?:URE)?\.?|[Tt]able|TABLE|[Ee]xhibit|EXHIBIT|[Cc]hart|CHART)\s*((?:[A-Z]\.?)?[\dIVX]+(?:\.\d+)?[a-z]?)\s+(?=[\p{Lu}(“"‘'$%\d])/u;
+const CAPTION = {
+  test: (t) => CAP_STRICT.test(t) || (t.length <= 140 && !/[,;]$/.test(t) && CAP_LOOSE.test(t)),
+  label: (h) => { const m = CAP_STRICT.exec(h) || CAP_LOOSE.exec(h); return m ? `<b>${squash(m[0]).replace(/[|—–-]$/, '').replace(/[.:]?$/, ':')}</b> ${h.slice(m[0].length)}` : h; },
+};
+const SOURCE = /^(sources?|notes?|data)\s*:/i;
+const SUPP = /^S\d+\s+(fig(ure)?|table|appendix|code|data|file|text|dataset|video|movie)\b\.?\s*/i;
+const BULLET = /^[•◦▪▫‣∙●○■□➢►–]\s*/;
+const FOOTMARK = /^(\d{1,3}|[∗*†‡§¶#])\s?\S/;
+const ABSTRACT = /^(abstract|a\s?b\s?s\s?t\s?r\s?a\s?c\s?t|summary)\b\s*[.:—–-]?\s*/i;
+const KEYWORDS = /^(keywords|key words|index terms)\b\s*[.:—–-]?\s*/i;
+const AFFIL = /(universit|institut|department|dept\.|laborator|\blab\b|college|school of|faculty|centre|center for|hospital|inc\.|ltd|corporation|google|microsoft|meta ai|deepmind|openai|research|@|\.edu|\.com|\.org|correspond|equal contribution|these authors)/i;
+
+// ---------- figures ----------
+// Charts and diagrams are vector paths, photos are image XObjects; neither is
+// in the text layer. Walk the operator list with a transform stack, collect the
+// boxes of everything painted, cluster them on a coarse grid, then grow each
+// cluster over the short text lines that sit on it (axis labels, legends).
+const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3],
+  m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const boxOf = (m, x0, y0, x1, y1) => {
+  const xs = [], ys = [];
+  for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { xs.push(m[0] * x + m[2] * y + m[4]); ys.push(m[1] * x + m[3] * y + m[5]); }
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+};
+const lineBox = (l) => ({ x0: l.x0, x1: l.x1, y0: l.y - l.size * 0.25, y1: l.y + l.size * 0.85 });
+const overlaps = (a, b, px = 0, py = 0) => a.x0 - px < b.x1 && b.x0 < a.x1 + px && a.y0 - py < b.y1 && b.y0 < a.y1 + py;
+
+function paintedBoxes(opList, OPS, pw, ph) {
+  const out = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const stack = [];
+  let pending = null;
+  const PAINT = new Set([OPS.stroke, OPS.closeStroke, OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke,
+    OPS.closeFillStroke, OPS.closeEOFillStroke]);
+  const IMG = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject,
+    OPS.paintImageXObjectRepeat, OPS.paintImageMaskXObjectRepeat, OPS.paintSolidColorImageMask].filter((x) => x != null));
+  const { fnArray: fns, argsArray: args } = opList;
+  for (let i = 0; i < fns.length && out.length < 20000; i++) {
+    const fn = fns[i];
+    const a = args[i];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || ctm;
+    else if (fn === OPS.transform) ctm = mul(ctm, a);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (a && a[0]) ctm = mul(ctm, a[0]); }
+    else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (fn === OPS.constructPath) {
+      const mm = a && a[2];
+      if (mm && mm.every(Number.isFinite)) {
+        const b = boxOf(ctm, mm[0], mm[1], mm[2], mm[3]);
+        pending = pending ? { x0: Math.min(pending.x0, b.x0), y0: Math.min(pending.y0, b.y0), x1: Math.max(pending.x1, b.x1), y1: Math.max(pending.y1, b.y1) } : b;
+      }
+    } else if (PAINT.has(fn)) { if (pending) out.push(pending); pending = null; }
+    else if (fn === OPS.endPath) pending = null; // clipping path, nothing drawn
+    else if (IMG.has(fn)) { const b = boxOf(ctm, 0, 0, 1, 1); b.img = true; out.push(b); }
+  }
+  // clip to the page; drop page backgrounds and specks
+  return out.map((b) => ({ ...b, x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(pw, b.x1), y1: Math.min(ph, b.y1) }))
+    .filter((b) => b.x1 > b.x0 - 0.5 && b.y1 > b.y0 - 0.5 && (b.x1 - b.x0) * (b.y1 - b.y0) < pw * ph * 0.6 &&
+      ((b.x1 - b.x0) > 1.5 || (b.y1 - b.y0) > 1.5));
+}
+
+function findFigures(boxes, lines, pw, ph) {
+  // running headers/footers (journal banners, page rules) never join a figure
+  const band = (b) => (b.y0 > ph * 0.9 || b.y1 < ph * 0.07) && (b.y1 - b.y0) < ph * 0.08;
+  boxes = boxes.filter((b) => !band(b));
+  lines = lines.filter((l) => !(l.y > ph * 0.92 || l.y < ph * 0.06));
+  const C = 4; // grid cell, pt
+  const gw = Math.ceil(pw / C) + 1, gh = Math.ceil(ph / C) + 1;
+  const grid = new Int32Array(gw * gh).fill(-1);
+  const occ = new Uint8Array(gw * gh);
+  const cell = (x, y) => Math.min(gh - 1, Math.max(0, Math.floor(y / C))) * gw + Math.min(gw - 1, Math.max(0, Math.floor(x / C)));
+  for (const b of boxes) {
+    for (let gy = Math.floor(b.y0 / C); gy <= Math.floor(b.y1 / C); gy++) {
+      if (gy < 0 || gy >= gh) continue;
+      for (let gx = Math.floor(b.x0 / C); gx <= Math.floor(b.x1 / C); gx++) if (gx >= 0 && gx < gw) occ[gy * gw + gx] = 1;
+    }
+  }
+  // connected components, bridging gaps up to 2 cells (~8pt)
+  const comps = [];
+  const R = 2;
+  for (let i = 0; i < occ.length; i++) {
+    if (!occ[i] || grid[i] !== -1) continue;
+    const id = comps.length;
+    const q = [i];
+    grid[i] = id;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    while (q.length) {
+      const k = q.pop();
+      const gx = k % gw, gy = (k - gx) / gw;
+      x0 = Math.min(x0, gx); x1 = Math.max(x1, gx); y0 = Math.min(y0, gy); y1 = Math.max(y1, gy);
+      for (let dy = -R; dy <= R; dy++) {
+        const ny = gy + dy;
+        if (ny < 0 || ny >= gh) continue;
+        for (let dx = -R; dx <= R; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= gw) continue;
+          const n = ny * gw + nx;
+          if (occ[n] && grid[n] === -1) { grid[n] = id; q.push(n); }
+        }
+      }
+    }
+    comps.push({ x0: x0 * C, y0: y0 * C, x1: (x1 + 1) * C, y1: (y1 + 1) * C, n: 0, img: false });
+  }
+  for (const b of boxes) {
+    const c = comps[grid[cell((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2)]];
+    if (c) { c.n++; if (b.img && (b.x1 - b.x0) * (b.y1 - b.y0) > 400) c.img = true; }
+  }
+  // continuation lines of a caption are caption too, never figure labels
+  // (same size, just below, same left edge; a short last line ending a sentence closes the caption)
+  let capPrev = null, capFirst = null;
+  for (const l of lines) {
+    if (CAPTION.test(l.text) || SUPP.test(l.text)) { l.capLine = true; capPrev = capFirst = l; continue; }
+    const closed = capPrev && capPrev !== capFirst && /[.!?)]$/.test(capPrev.text) && (capPrev.x1 - capPrev.x0) < (capFirst.x1 - capFirst.x0) * 0.8;
+    if (capPrev && !closed && Math.abs(l.size - capPrev.size) < 0.4 && capPrev.y - l.y > 0 && capPrev.y - l.y < l.size * 1.7 &&
+      Math.abs(l.x0 - capFirst.x0) < l.size * 1.5) { l.capLine = true; capPrev = l; } else capPrev = capFirst = null;
+  }
+  const sizes = lines.filter((l) => l.text.length > 40).map((l) => l.size);
+  const bodySize = median(sizes) || 10;
+  const longW = median(lines.filter((l) => l.text.length > 50).map((l) => l.x1 - l.x0)) || pw * 0.4;
+  const figs = [];
+  for (const c of comps) {
+    const w = c.x1 - c.x0, h = c.y1 - c.y0;
+    if (w < 40 || h < 30) continue;
+    if (!c.img && c.n < 3 && w * h < pw * ph * 0.04) continue; // a lone rule or box
+    // grow over text that sits on the graphic (labels, legends, tick values)
+    for (let pass = 0; pass < 2; pass++) {
+      for (const l of lines) {
+        if (l.inFig || l.capLine) continue;
+        const lb = lineBox(l);
+        const cx = (lb.x0 + lb.x1) / 2, cy = (lb.y0 + lb.y1) / 2;
+        const inside = cx > c.x0 && cx < c.x1 && cy > c.y0 && cy < c.y1;
+        const panel = /^(\(?[a-h]\)|[A-H][.)]|panel [a-h]\b)\s*\S/i.test(l.text) && l.text.length < 110 && overlaps(lb, c, l.size, l.size * 2.2);
+        const near = panel || (overlaps(lb, c, l.size * 0.8, l.size * 1.3) && (l.x1 - l.x0) < longW * 0.55 && l.text.length < 60 &&
+          l.size <= bodySize * 1.1 && !/\p{Ll}{3,}[.!?]["”’)]?$/u.test(l.text));
+        if (inside || near) {
+          if (!inside) { c.x0 = Math.min(c.x0, lb.x0); c.x1 = Math.max(c.x1, lb.x1); c.y0 = Math.min(c.y0, lb.y0); c.y1 = Math.max(c.y1, lb.y1); }
+          (c.lines || (c.lines = new Set())).add(l);
+        }
+      }
+    }
+    const inner = c.lines ? [...c.lines] : [];
+    // a shaded box around prose (sidebars, callouts) is text, not a figure
+    const prose = inner.filter((l) => (l.x1 - l.x0) > longW * 0.6 && Math.abs(l.size - bodySize) < 1 && l.text.length > 45);
+    if (prose.length >= 4 && !c.img) continue;
+    if (prose.length >= 8) continue;
+    // mostly running text (a ruled box, highlight or underline around prose), not a graphic
+    const innerChars = inner.reduce((a, l) => a + l.text.length, 0);
+    const wordy = inner.filter((l) => words(l.text) >= 5 && /\p{Ll}{3}/u.test(l.text)).length;
+    if (!c.img && innerChars > 300 && wordy > inner.length * 0.5) continue; // sidebar / callout box of running text
+    if (!c.img && innerChars > 160 && median(inner.map((l) => l.text.length)) > 38) continue;
+    // display equations: few paths, mostly text inside
+    if (!c.img && c.n < 6 && inner.length >= 1 && inner.every((l) => /[=+−∑∫√]/.test(l.text) || l.text.length < 6)) continue;
+    inner.forEach((l) => { l.inFig = true; });
+    figs.push({ x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, img: c.img, area: w * h, n: c.n, labels: inner.length });
+  }
+  // Tables drawn only as positioned text: under a caption, rows with 2+ cells,
+  // ending at a "Source:"/"Note:" line, the next caption, prose or a big gap.
+  for (const cap of lines) {
+    if (!CAPTION.test(cap.text) || !/^(S\d+\s+)?(table|tab\.|exhibit|chart)/i.test(cap.text)) continue;
+    // single-column page (typical line over half the page), or a caption spanning/centred on it
+    const spanFull = longW > pw * 0.5 || cap.x1 - cap.x0 > pw * 0.5 || Math.abs((cap.x0 + cap.x1) / 2 - pw / 2) < pw * 0.12;
+    const colL = spanFull ? 0 : (cap.x0 < pw / 2 ? 0 : pw / 2 - 10);
+    const colR = spanFull ? pw : (cap.x0 < pw / 2 ? pw / 2 + 10 : pw);
+    const below = lines.filter((l) => l !== cap && !l.inFig && l.y < cap.y - 1 && l.x0 >= colL - 10 && l.x1 <= colR + 10)
+      .sort((a, b) => b.y - a.y || a.x0 - b.x0);
+    const xo = (f) => f.x0 < cap.x1 && f.x1 > cap.x0;
+    if (figs.some((f) => xo(f) && f.y1 <= cap.y + 2 && cap.y - f.y1 < 70)) continue; // a drawn figure is already below it
+    if (figs.some((f) => xo(f) && f.y0 >= cap.y - 2 && f.y0 - (cap.y + cap.size) < 40)) continue; // caption sits under its own drawn table
+    const got = [];
+    let lastY = cap.y;
+    for (const l of below) {
+      if (l.capLine && cap.y - l.y < l.size * 3 && !got.length) { lastY = l.y; continue; } // wrapped caption title
+      if (CAPTION.test(l.text) || SOURCE.test(l.text)) break;
+      if (figs.some((f) => overlaps(lineBox(l), f, 2, l.size))) break; // ran into a drawn figure
+      if (lastY - l.y > Math.max(l.size, bodySize) * (got.length ? 3.2 : 5.5)) break; // more room between caption and header row
+      if (l.text.length > 90 && /\p{Ll}{2,}[.!?]["”’)]?$/u.test(l.text) && (l.x1 - l.x0) > longW * 0.8) break;
+      got.push(l);
+      lastY = l.y;
+    }
+    if (got.length < 4) continue;
+    const rows = new Map();
+    for (const l of got) { const k = Math.round(l.y / 2); rows.set(k, (rows.get(k) || 0) + 1); }
+    const multi = [...rows.values()].filter((n) => n >= 2).length;
+    if (multi < 2 || multi < rows.size * 0.4) continue;
+    const box = { x0: Math.min(...got.map((l) => l.x0)) - 3, x1: Math.max(...got.map((l) => l.x1)) + 3,
+      y0: Math.min(...got.map((l) => l.y - l.size * 0.3)) - 2, y1: Math.max(...got.map((l) => l.y + l.size * 0.9)) + 2 };
+    got.forEach((l) => { l.inFig = true; });
+    figs.push({ ...box, img: false, area: (box.x1 - box.x0) * (box.y1 - box.y0), n: 0, labels: got.length, table: true });
+  }
+
+  // nested or overlapping regions -> one
+  figs.sort((a, b) => b.area - a.area);
+  const kept = [];
+  for (const f of figs) {
+    const k = kept.find((g) => overlaps(f, g, 2, 2));
+    if (k) { k.x0 = Math.min(k.x0, f.x0); k.y0 = Math.min(k.y0, f.y0); k.x1 = Math.max(k.x1, f.x1); k.y1 = Math.max(k.y1, f.y1); k.img = k.img || f.img; k.n += f.n; k.labels += f.labels; }
+    else kept.push(f);
+  }
+  // side-by-side or stacked panels of one figure
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < kept.length && !again; i++) {
+      for (let j = i + 1; j < kept.length && !again; j++) {
+        const a = kept[i], b = kept[j];
+        const vOver = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        const hOver = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const hGap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+        const vGap = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1);
+        const between = (r) => lines.some((l) => !l.inFig && overlaps(lineBox(l), r));
+        const gapBox = { x0: Math.min(a.x0, b.x0), x1: Math.max(a.x1, b.x1), y0: Math.min(a.y0, b.y0), y1: Math.max(a.y1, b.y1) };
+        if (((vOver > Math.min(a.y1 - a.y0, b.y1 - b.y0) * 0.5 && hGap < 40) || (hOver > Math.min(a.x1 - a.x0, b.x1 - b.x0) * 0.5 && vGap < 24)) && !between(gapBox)) {
+          Object.assign(a, gapBox, { img: a.img || b.img, n: a.n + b.n, labels: a.labels + b.labels, area: (gapBox.x1 - gapBox.x0) * (gapBox.y1 - gapBox.y0) });
+          kept.splice(j, 1);
+          again = true;
+        }
+      }
+    }
+  }
+  // keep neighbouring text (body lines, captions) out of the crop
+  for (const f of kept) {
+    const cy = (f.y0 + f.y1) / 2, hh = f.y1 - f.y0;
+    for (const l of lines) {
+      if (l.inFig) continue;
+      const lb = lineBox(l);
+      if (!(lb.x0 < f.x1 && lb.x1 > f.x0 && lb.y0 < f.y1 + 4 && lb.y1 > f.y0 - 4)) continue;
+      const mid = (lb.y0 + lb.y1) / 2;
+      if (mid > cy && mid > f.y1 - hh * 0.35) f.y1 = Math.min(f.y1, lb.y0 - 0.5);
+      else if (mid <= cy && mid < f.y0 + hh * 0.35) f.y0 = Math.max(f.y0, lb.y1 + 0.5);
+    }
+    f.area = (f.x1 - f.x0) * (f.y1 - f.y0);
+  }
+  // Display equations: a centred (or numbered) line of math set off from the
+  // text, plus its sub/superscript fragments. Rendered as an image, inline.
+  const eqs = [];
+  const longs = lines.filter((l) => !l.inFig && (l.x1 - l.x0) > longW * 0.85);
+  const MATHY = /[=≤≥≈≠∑∏∫√∂∇±×·→←↦∈∉⊂⊆∪∩∀∃∞]|[α-ωϵϑϕΓΔΘΛΞΠΣΦΨΩ]\w*\s*[“`‘+=−-]|\b(softmax|argmax|argmin|exp|log|max|min|lim|sup|inf)\s*\(/;
+  const sorted = lines.filter((l) => !l.inFig && !l.capLine).sort((a, b) => b.y - a.y || a.x0 - b.x0);
+  const used = new Set();
+  for (const l of sorted) {
+    if (used.has(l) || !MATHY.test(l.text) || l.text.length > 160) continue;
+    const col = longs.filter((o) => o.x0 <= l.x0 + 2 && o.x1 >= l.x1 - 2);
+    if (col.length < 2) continue;
+    const cx0 = median(col.map((o) => o.x0)), cx1 = median(col.map((o) => o.x1)), cw = cx1 - cx0;
+    const w = l.x1 - l.x0;
+    const numbered = /\(\d{1,3}[a-z]?\)\s*$/.test(l.text) && l.x1 > cx1 - cw * 0.06;
+    const centred = Math.abs((l.x0 + l.x1) / 2 - (cx0 + cx1) / 2) < cw * 0.12 && l.x0 > cx0 + cw * 0.06;
+    if (!(numbered || centred) || (!numbered && w > cw * 0.85)) continue;
+    // a formula run inside a sentence shares its baseline with prose: not display math
+    if (lines.some((o) => o !== l && Math.abs(o.y - l.y) < l.size * 0.4 && o.x1 > cx0 && o.x0 < cx1 && o.text.length > 12 && !MATHY.test(o.text) && /\p{Ll}{3,}\s+\p{Ll}{3,}/u.test(o.text))) continue;
+    const wordsLong = (l.text.match(/\b\p{Ll}{4,}\b/gu) || []).filter((x) => !/^(softmax|argmax|argmin|where|with|for|and|exp|log|max|min)$/.test(x)).length;
+    if (wordsLong > 3) continue;
+    // gather fragments (indices, limits, stacked lines) that sit on it
+    const grp = [l];
+    let box = lineBox(l);
+    for (let more = true; more;) {
+      more = false;
+      for (const o of sorted) {
+        if (used.has(o) || grp.includes(o)) continue;
+        const ob = lineBox(o);
+        const short = o.text.length < 40 || MATHY.test(o.text);
+        if (short && ob.x0 >= cx0 - 2 && ob.x1 <= cx1 + 2 && overlaps(ob, box, 4, o.size * 0.9) && (o.size < l.size * 0.95 || MATHY.test(o.text) || o.text.length < 8)) {
+          grp.push(o); box = { x0: Math.min(box.x0, ob.x0), x1: Math.max(box.x1, ob.x1), y0: Math.min(box.y0, ob.y0), y1: Math.max(box.y1, ob.y1) }; more = true;
+        }
+      }
+    }
+    // fraction bars, radicals and big operators drawn as paths
+    for (const b of boxes) if (overlaps(b, box, 2, 3) && (b.y1 - b.y0) < 40 && b.x0 >= cx0 - 2 && b.x1 <= cx1 + 2) box = { x0: Math.min(box.x0, b.x0), x1: Math.max(box.x1, b.x1), y0: Math.min(box.y0, b.y0), y1: Math.max(box.y1, b.y1) };
+    if (box.x1 - box.x0 < 20 || box.y1 - box.y0 > 120) continue;
+    grp.forEach((o) => { o.inFig = true; used.add(o); });
+    eqs.push({ ...box, x0: box.x0 - 2, x1: box.x1 + 2, y0: box.y0 - 1.5, y1: box.y1 + 1.5, eq: true, img: false, n: 0, labels: grp.length, area: 0 });
+  }
+  return kept.filter((f) => f.y1 - f.y0 >= 20 && !eqs.some((e) => overlaps(e, f) && f.area < (e.x1 - e.x0) * (e.y1 - e.y0) * 4)).concat(eqs);
+}
+
+async function renderFigures(page, figs, makeCanvas) {
+  const scale = 2;
+  const vp = page.getViewport({ scale });
+  const canvas = makeCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp, annotationMode: 0 }).promise;
+  for (const f of figs) {
+    const pad = 2;
+    const [ax, ay, bx, by] = vp.convertToViewportRectangle([f.x0 - pad, f.y0 - pad, f.x1 + pad, f.y1 + pad]);
+    const sx = Math.max(0, Math.floor(Math.min(ax, bx))), sy = Math.max(0, Math.floor(Math.min(ay, by)));
+    const sw = Math.min(canvas.width, Math.ceil(Math.max(ax, bx))) - sx, sh = Math.min(canvas.height, Math.ceil(Math.max(ay, by))) - sy;
+    if (sw < 20 || sh < 20) continue;
+    const out = makeCanvas(sw, sh);
+    out.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    f.src = f.img ? out.toDataURL('image/jpeg', 0.88) : out.toDataURL('image/png');
+    f.cssW = Math.round((f.x1 - f.x0 + 2 * pad) * 1.33); // pt -> CSS px at 100%
+  }
+}
+
+export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', onProgress, makeCanvas, standardFontDataUrl } = {}) {
+  const pdf = await pdfjs.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, standardFontDataUrl }).promise;
+  const meta = await pdf.getMetadata().catch(() => ({}));
+  const info = (meta && meta.info) || {};
+  const numPages = pdf.numPages;
+
+  // ---------- 1. runs -> lines ----------
+  const pages = [];
+  const links = new Map();
+  let firstPageRaw = '';
+  for (let p = 1; p <= numPages; p++) {
+    if (onProgress) onProgress(p, numPages);
+    const page = await pdf.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const fonts = {};
+    let opList = null;
+    if (p <= 60 || makeCanvas) {
+      try {
+        opList = await page.getOperatorList();
+        for (const it of tc.items) {
+          if (!it.fontName || it.fontName in fonts) continue;
+          try { const f = page.commonObjs.get(it.fontName); fonts[it.fontName] = (f && (f.name || f.loadedName)) || ''; } catch (_) { fonts[it.fontName] = ''; }
+        }
+      } catch (_) { /* fonts stay unknown: size-only headings */ }
+    }
+    for (const a of await page.getAnnotations().catch(() => [])) {
+      if (a && a.subtype === 'Link' && a.url && /^https?:/i.test(a.url) && !links.has(a.url)) links.set(a.url, a.url);
+    }
+    if (p === 1) firstPageRaw = tc.items.map((i) => i.str || '').join(' ');
+
+    const lines = [];
+    let line = null;
+    const flush = () => { if (line && squash(line.text)) lines.push(line); line = null; };
+    for (const it of tc.items) {
+      if (typeof it.str !== 'string') continue;
+      const [a, b, c, d, e, f] = it.transform;
+      if (Math.abs(b) > Math.abs(a) * 0.5 || Math.abs(c) > Math.abs(d) * 0.5) continue; // rotated (arXiv stamp, axis labels)
+      const size = Math.abs(d) || Math.hypot(a, b) || 10;
+      if (!it.str.trim()) { // whitespace runs: a space, never geometry (some are 40pt wide)
+        if (line && it.str && !/\s$/.test(line.text)) { line.text += ' '; line.parts.push({ str: ' ', size, bold: false, italic: false, sup: false }); }
+        if (it.hasEOL && line) line.eol = true;
+        continue;
+      }
+      const x = e;
+      const y = f;
+      const fname = fonts[it.fontName] || '';
+      const style = (tc.styles && tc.styles[it.fontName]) || {};
+      const bold = BOLD.test(fname) || /bold/i.test(style.fontFamily || '');
+      const italic = ITALIC.test(fname);
+      const same = line && Math.abs(y - line.y) < Math.max(size, line.size) * 0.6 &&
+        x >= line.x1 - Math.max(size, line.size) * 1.5 && x - line.x1 < Math.max(size, line.size) * 2.5 &&
+        (!line.eol || (size < line.size * 0.8 && x > line.x0 + line.size && x >= line.x1 - line.size * 1.2) ||
+          (Math.abs(y - line.y) < line.size * 0.3 && x - line.x1 < line.size * 0.3 && x - line.x1 > -line.size * 0.5)); // pdf.js ends a line before a stacked sub/superscript
+      if (!same) {
+        flush();
+        line = { page: p, pw: vp.width, ph: vp.height, x0: x, x1: x, y, size, parts: [], text: '' };
+      }
+      const gap = x - line.x1;
+      if (line.parts.length && gap > size * 0.18 && !/\s$/.test(line.text) && !/^\s/.test(it.str)) line.text += ' ', line.parts.push({ str: ' ', size, bold, italic, sup: false });
+      const raised = line.parts.length > 0 && size < line.size * 0.8 && y > line.y + line.size * 0.15;
+      const lowered = line.parts.length > 0 && size < line.size * 0.8 && y < line.y - line.size * 0.1;
+      line.parts.push({ str: it.str, size, bold, italic, sup: raised, sub: lowered, x, w: it.width || 0, y, font: fname });
+      line.text += it.str;
+      line.x1 = Math.max(line.x1, x + (it.width || 0));
+      if (!raised && size > line.size) { line.size = size; line.y = y; }
+      line.eol = !!it.hasEOL;
+    }
+    flush();
+    for (const l of lines) {
+      if (/ð[^Þ]{0,60}Þ/.test(l.text) && /[¼þ]/.test(l.text)) {
+        const fix = (t) => t.replace(/ð/g, '(').replace(/Þ/g, ')').replace(/¼/g, '=').replace(/þ/g, '+').replace(/À/g, '−');
+        l.parts.forEach((q) => { q.str = fix(q.str); }); l.text = fix(l.text);
+      }
+      const chars = l.parts.filter((q) => !q.sup && !q.sub && q.str.trim());
+      const n = chars.reduce((s, q) => s + q.str.length, 0) || 1;
+      l.size = chars.length ? chars.reduce((s, q) => s + q.size * q.str.length, 0) / n : l.size;
+      l.bold = chars.reduce((s, q) => s + (q.bold ? q.str.length : 0), 0) / n > 0.7;
+      l.text = squash(l.text);
+      l.width = l.x1 - l.x0;
+    }
+    let figs = [];
+    if (makeCanvas && opList && p <= 200) {
+      try {
+        figs = findFigures(paintedBoxes(opList, pdfjs.OPS, vp.width, vp.height), lines, vp.width, vp.height)
+          .map((f) => ({ ...f, page: p, pw: vp.width, ph: vp.height }));
+      } catch (_) { figs = []; lines.forEach((l) => { l.inFig = false; }); }
+    }
+    pages.push({ w: vp.width, h: vp.height, lines: lines.filter((l) => !l.inFig), figs });
+    if (!figs.length) page.cleanup(); // keep glyph data for the figure render
+  }
+  let all = pages.flatMap((pg) => pg.lines);
+  if (!all.length) throw new Error('This PDF has no text layer (it may be a scan). Wikify can only read PDFs with selectable text.');
+
+  // ---------- 2. running headers / footers / page numbers ----------
+  const marginKey = (l) => l.text.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ');
+  const inMargin = (l) => l.y > l.ph * 0.9 || l.y < l.ph * 0.08;
+  const counts = new Map();
+  for (const l of all) if (inMargin(l)) counts.set(marginKey(l), (counts.get(marginKey(l)) || 0) + 1);
+  const repeat = Math.min(3, Math.max(2, Math.ceil(numPages * 0.3)));
+  all = all.filter((l) => !(inMargin(l) && ((counts.get(marginKey(l)) || 0) >= repeat ||
+    (l.text.length < 70 && /^(\S.{0,60}\s\d{1,4}|\d{1,4}\s.{1,60}\S)$/.test(l.text) && !/[.!?]$/.test(l.text)) ||
+    /^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(l.text) || /^[-–]\s*\d+\s*[-–]$/.test(l.text))));
+
+  // ---------- 2b. figures -> captions -> anchor lines ----------
+  // Every (figure, caption) pair on a page is scored by distance, with a
+  // penalty when the caption is on the side this document does not use
+  // (learned from unambiguous figures: captions above or below, separately
+  // for figures and tables). Pairs are then assigned best-first, so one
+  // figure can't take a neighbour's caption. Captioned figures go right
+  // before their caption; the rest before the first text below them.
+  const isCap = (l) => CAPTION.test(l.text) || SUPP.test(l.text);
+  const capKind = (l) => (/^(S\d+\s+)?(table|tab\.|exhibit)/i.test(l.text) ? 't' : 'f');
+  const capBottom = (l, onPage) => { // last line of a multi-line caption
+    let y = l.y, i = onPage.indexOf(l);
+    while (onPage[i + 1] && onPage[i + 1].capLine && !isCap(onPage[i + 1]) && y - onPage[i + 1].y < onPage[i + 1].size * 1.8) y = onPage[++i].y;
+    return y;
+  };
+  // repeated page furniture (journal banners, logos at the same spot on many pages)
+  const furnKey = (f) => [f.x0, f.y0, f.x1, f.y1].map((v) => Math.round(v / 6)).join(',');
+  const furnCount = new Map();
+  pages.forEach((pg) => (pg.figs || []).forEach((f) => furnCount.set(furnKey(f), (furnCount.get(furnKey(f)) || 0) + 1)));
+  const isFurniture = (f) => furnCount.get(furnKey(f)) >= 3 && (f.y0 > f.ph * 0.84 || f.y1 < f.ph * 0.14); // repeated in the header/footer band
+  const pairs = [];
+  pages.forEach((pg, i) => {
+    const p = i + 1;
+    const onPage = all.filter((l) => l.page === p);
+    const caps = onPage.filter(isCap);
+    for (const f of pg.figs || []) {
+      if (isFurniture(f) || f.eq) continue;
+      for (const l of caps) {
+        if (!(l.x0 < f.x1 - 4 && l.x1 > f.x0 + 4)) continue;
+        const kind = capKind(l);
+        const bot = capBottom(l, onPage);
+        for (const side of ['below', 'above']) {
+          // caption below the figure: from figure bottom to caption top; above: caption's last line to figure top
+          const d = side === 'below' ? f.y0 - (l.y + l.size) : (bot - l.size * 0.3) - f.y1;
+          if (d < -l.size) continue;
+          const gap = side === 'below' ? { x0: Math.max(f.x0, l.x0), x1: Math.min(f.x1, l.x1), y0: l.y + l.size, y1: f.y0 }
+            : { x0: Math.max(f.x0, l.x0), x1: Math.min(f.x1, l.x1), y0: f.y1, y1: bot - l.size * 0.3 };
+          const prose = (o) => o.text.length > 45 || /\p{Ll}{3,}[.!?]["”’)]?$/u.test(o.text);
+          const blocked = d > 2 && onPage.some((o) => o !== l && !o.capLine && prose(o) && overlaps(lineBox(o), gap));
+          if (blocked || d > 320) continue;
+          pairs.push({ f, l, d: Math.max(0, d), side, kind, p });
+        }
+      }
+    }
+  });
+  // which side this document puts captions on
+  const conv = { f: 'below', t: 'above' };
+  for (const kind of ['f', 't']) {
+    let above = 0, below = 0;
+    for (const f of new Set(pairs.filter((x) => x.kind === kind).map((x) => x.f))) {
+      const near = pairs.filter((x) => x.f === f && x.kind === kind && x.d < 40);
+      const sides = new Set(near.map((x) => x.side));
+      if (sides.size === 1) (sides.has('above') ? above++ : below++);
+    }
+    if (above + below >= 2) conv[kind] = above > below ? 'above' : 'below';
+  }
+  pairs.forEach((x) => { x.score = x.d + (x.side === conv[x.kind] ? 0 : 30); });
+  pairs.sort((a, b) => a.score - b.score);
+  // a fragment (axis-label sliver, icon) only gets a caption no full-size figure can reach
+  const tiny = (f) => (f.x1 - f.x0) * (f.y1 - f.y0) < f.pw * f.ph * 0.015;
+  const claimed = new Set();
+  for (const x of pairs) {
+    if (x.f.cap || claimed.has(x.l)) continue;
+    const bestFor = (f) => Math.min(...pairs.filter((z) => z.f === f && !claimed.has(z.l)).map((z) => z.score));
+    if (tiny(x.f) && pairs.some((y) => y.l === x.l && !tiny(y.f) && !y.f.cap && y.score <= bestFor(y.f) + 0.5)) continue;
+    claimed.add(x.l);
+    x.f.cap = x.l;
+    const capTop = x.l.y + x.l.size * 0.85, capBot = capBottom(x.l, all.filter((o) => o.page === x.p)) - x.l.size * 0.3;
+    if (x.side === 'below') x.f.y0 = Math.max(x.f.y0, capTop + 0.5); else x.f.y1 = Math.min(x.f.y1, capBot - 0.5);
+  }
+  pages.forEach((pg, i) => {
+    const p = i + 1;
+    const onPage = all.filter((l) => l.page === p);
+    for (const f of pg.figs || []) {
+      if (f.cap) { (f.cap.figBefore || (f.cap.figBefore = [])).push(f); f.placed = true; continue; }
+      // no caption: skip logos, icons, rules, banners, sidebars
+      if (f.eq) {
+        const at = onPage.find((l) => l.y + l.size * 0.85 < f.y0 + 1 && l.x0 < f.x1 + 40 && l.x1 > f.x0 - 40) || all.find((l) => l.page > p);
+        if (at) (at.figBefore || (at.figBefore = [])).push(f); else (pg.tail || (pg.tail = [])).push(f);
+        f.placed = true;
+        continue;
+      }
+      if ((f.x1 - f.x0) * (f.y1 - f.y0) < f.pw * f.ph * 0.04) continue;
+      if (isFurniture(f)) continue;
+      if (p === 1 && f.y0 > f.ph * 0.75) continue;
+      if (p === 1 && (f.x1 - f.x0) < f.pw * 0.36 && (f.x0 < f.pw * 0.06 || f.x1 > f.pw * 0.94)) continue;
+      if (!f.img && !f.labels && f.n < 8) continue; // decorative shapes
+      const after = onPage.find((l) => l.y + l.size < f.y0 + 2 && l.x0 < f.x1 && l.x1 > f.x0) ||
+        all.find((l) => l.page > p);
+      if (after) (after.figBefore || (after.figBefore = [])).push(f);
+      else (pg.tail || (pg.tail = [])).push(f);
+      f.placed = true;
+    }
+  });
+  for (let i = 0; i < pages.length; i++) {
+    const figs = (pages[i].figs || []).filter((f) => f.placed);
+    if (!figs.length) continue;
+    try {
+      const page = await pdf.getPage(i + 1);
+      await renderFigures(page, figs, makeCanvas);
+      page.cleanup();
+    } catch (_) { /* figure stays out */ }
+  }
+  const tailFigs = pages.flatMap((pg) => pg.tail || []);
+
+  // ---------- 3. body size ----------
+  const sizeChars = new Map();
+  for (const l of all) { const k = Math.round(l.size * 2) / 2; sizeChars.set(k, (sizeChars.get(k) || 0) + l.text.length); }
+  const body = [...sizeChars.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const widthByPage = new Map();
+  // typical baseline-to-baseline distance per page (paragraph gaps are measured against it)
+  // measured on body-size lines only: small-print notes and labels have tighter leading
+  const gapByPage = new Map();
+  const pageGaps = pages.map((pg) => {
+    const ds = [];
+    for (let k = 1; k < pg.lines.length; k++) {
+      const a = pg.lines[k - 1];
+      const b = pg.lines[k];
+      const dy = a.y - b.y;
+      if (dy > 0 && dy < a.size * 3 && Math.abs(a.x0 - b.x0) < a.size * 2 && Math.abs(a.size - body) < 1 && Math.abs(b.size - body) < 1) ds.push(dy);
+    }
+    return ds;
+  });
+  const docGap = median(pageGaps.flat());
+  pageGaps.forEach((ds, i) => gapByPage.set(i + 1, ds.length >= 4 ? median(ds) : docGap || 0));
+  pages.forEach((pg, i) => {
+    widthByPage.set(i + 1, median(pg.lines.filter((l) => l.text.length > 50 && Math.abs(l.size - body) < 1).map((l) => l.width)) || pg.w * 0.4);
+  });
+
+  // ---------- 4. title, authors, abstract ----------
+  const p1 = all.filter((l) => l.page === 1);
+  let title = '';
+  const big = p1.filter((l) => l.size >= body * 1.25 && l.y > l.ph * 0.4 && /[a-z]{2}/i.test(l.text));
+  if (big.length) {
+    const max = Math.max(...big.map((l) => l.size));
+    const start = p1.findIndex((l) => big.includes(l) && l.size >= max - 0.6);
+    const tl = [];
+    for (let i = start; i < p1.length && tl.length < 6; i++) {
+      if (p1[i].size >= max - 0.6 || (tl.length && p1[i].size >= body * 1.25 && Math.abs(p1[i].size - tl[tl.length - 1].size) < 1)) tl.push(p1[i]);
+      else if (tl.length) break;
+    }
+    title = squash(tl.map((l) => l.text).join(' '));
+    tl.forEach((l) => { l.drop = true; });
+  }
+  if (!title) {
+    // One-size cover pages (working papers): a centered caps or bold line.
+    const cand = p1.find((l) => {
+      const centered = Math.abs((l.x0 + l.x1) / 2 - l.pw / 2) < l.pw * 0.08;
+      const caps = l.text === l.text.toUpperCase() && /[A-Z]{3}/.test(l.text);
+      return centered && (caps || l.bold) && l.text.length >= 8 && l.text.length <= 160 &&
+        !/(working paper|paper series|discussion paper|journal|vol\.|issn|preprint|universit|bureau|institute|department|report no)/i.test(l.text);
+    });
+    if (cand) {
+      const twin = all.find((l) => l !== cand && l.page <= 3 && l.text.toLowerCase() === cand.text.toLowerCase() && l.text !== l.text.toUpperCase());
+      title = twin ? twin.text : cand.text.toLowerCase().replace(/(^|[\s:-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+      cand.drop = true;
+      if (twin) twin.drop = true;
+    }
+  }
+  const infoTitle = squash(info.Title);
+  if (!title || title.length < 6) {
+    title = infoTitle && infoTitle.length >= 6 && !/^(microsoft word|untitled|\S+\.(docx?|tex|pdf))/i.test(infoTitle) ? infoTitle : '';
+  }
+  if (!title) title = fileName.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ') || 'Untitled document';
+
+  let byline = '';
+  const absIdx = all.findIndex((l) => l.page <= 2 && ABSTRACT.test(l.text) && l.text.length < 200);
+  const firstBody = all.findIndex((l) => !l.drop);
+  if (absIdx > firstBody && absIdx - firstBody <= 160) {
+    const front = all.slice(firstBody, absIdx).filter((l) => !l.drop);
+    const names = front.filter((l) => l.page === all[absIdx].page || l.page === 1)
+      .filter((l) => !AFFIL.test(l.text) && /\p{Lu}\p{Ll}+/u.test(l.text) && l.text.length < 220 && !/[.!?:]$/.test(l.text) &&
+        !/\d{3,}|working paper|jel|no\.|vol\.|http|www\.|revised|^(january|february|march|april|may|june|july|august|september|october|november|december)\b/i.test(l.text) &&
+        l.size <= body * 1.2 && words(l.text) <= 30 && l.text !== l.text.toUpperCase());
+    const picked = names.slice(0, 3);
+    byline = squash(picked.map((l) => l.text).join(', ') + (names.length > 3 ? ' et al.' : ''))
+      .replace(/[*†‡§¶∗♯♮⋆]+/g, '').replace(/(\w)\d+(,\d+)*/g, '$1').replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/\s+and\s*$/i, '');
+    front.forEach((l) => { l.drop = true; });
+  }
+  const infoAuthor = squash(info.Author);
+  if (infoAuthor && infoAuthor.length > 3 && !/^(user|admin|administrator|owner|author|unknown)$/i.test(infoAuthor) && !/\.(docx?|tex)$/i.test(infoAuthor)) byline = infoAuthor;
+  if (byline.length > 200) byline = byline.slice(0, 197).replace(/,[^,]*$/, '') + ' et al.';
+
+  // ---------- 5. classify lines into blocks ----------
+  const letters = (t) => (t.match(/\p{L}/gu) || []).length / Math.max(1, t.replace(/\s/g, '').length);
+  let numberedDoc = false;
+  let seenRefs = false;
+  const headingLevel = (l, inRefsNow) => {
+    const t = l.text;
+    const typical = widthByPage.get(l.page) || l.pw * 0.4;
+    if (t.length < 2 || t.length > 100 || !/\p{L}/u.test(t)) return 0;
+    if (/[,;]$/.test(t) || (/\.$/.test(t) && !NUMBERED.test(t))) return 0;
+    if (letters(t) < 0.6) return 0;
+    const known = KNOWN.test(t) || /^appendix\b/i.test(t);
+    const num = t.match(NUMBERED);
+    const large = l.size >= body * 1.12;
+    const bold = l.bold && l.size >= body * 0.9;
+    const caps = t === t.toUpperCase() && /[A-Z]{3}/.test(t) && t.length <= 60;
+    // plain-weight numbered subsections: "1.2 Data Firm Background"
+    const plainNum = num && /^\d+(\.\d+)+\.?$/.test(num[1]) && /^\p{Lu}/u.test(num[2]) && t.length < 80 &&
+      l.width < typical * 0.75 && l.size >= body * 0.95;
+    if (!(large || bold || plainNum || (known && (caps || num || l.size >= body * 0.98)) || (num && caps))) return 0;
+    if (inRefsNow && !(known || l.size >= body * 1.12)) return 0;
+    if (numberedDoc && !num && !known && l.size < body * 1.25) return 0;
+    if (num && /^[A-H]\.?$/.test(num[1]) && seenRefs) return 2; // appendices after the references
+    if (num && /^\d+(\.\d+)*\.?$/.test(num[1])) {
+      if (/^\d+\.?$/.test(num[1]) && +num[1].replace('.', '') > 40) return 0; // "2019 was..." numbered list, not a section
+      const depth = num[1].replace(/\.$/, '').split('.').length;
+      return Math.min(4, depth + 1);
+    }
+    if (num && /^[IVX]+\.$/.test(num[1])) return 2;
+    if (num && /^[A-H]\.$/.test(num[1])) return 3;
+    if (/^appendix\b/i.test(t)) return 2;
+    if (known || l.size >= body * 1.3) return 2;
+    return 3;
+  };
+
+  numberedDoc = all.filter((l) => !l.drop && NUMBERED.test(l.text) && /^\d/.test(l.text) && (l.bold || l.size >= body * 1.12)).length >= 3;
+  const blocks = [];
+  const notes = [];
+  let note = null;
+  let cur = null;
+  let inRefs = false;
+  let prev = null;
+  // a figure that lands mid-sentence waits for the paragraph to end (Wikipedia floats it beside the text)
+  let deferred = [];
+  const endBlock = () => {
+    if (cur) blocks.push(cur);
+    cur = null;
+    if (deferred.length) { blocks.push({ type: 'fig', figs: deferred }); deferred = []; }
+  };
+  const sentenceEnd = (t) => /[.!?:"”’)\]]$/.test(t);
+  const plainPart = (q) => {
+    const s = esc(q.str);
+    if (q.sup && /^[\d,*†‡–-]+$/.test(q.str.trim())) return `<sup>${s}</sup>`;
+    if ((q.sup || q.sub) && q.str.trim() && q.str.trim().length <= 16) return `<${q.sup ? 'sup' : 'sub'}>${esc(q.str.trim())}</${q.sup ? 'sup' : 'sub'}>`;
+    if (q.italic && !q.bold && q.str.trim().length > 1) return `<i>${s}</i>`;
+    return s;
+  };
+  const lineHtml = (l) => (partsToMathHtml(l.parts, plainPart, l) ?? l.parts.map(plainPart).join('')).replace(/<\/i><i>/g, '').replace(/<\/(sub|sup)>\s*<\1>/g, '').replace(/([\w.,;:)”’])\s+<(sup|sub)>/g, '$1<$2>').replace(/(<\/su[bp]>|<\/math>)\s+([,.;:)])/g, '$1$2').replace(/\s+/g, ' ').trim();
+
+  for (const l of all) {
+    if (l.figBefore) {
+      const floats = l.figBefore.filter((f) => !f.eq), eqs = l.figBefore.filter((f) => f.eq);
+      const midSentence = cur && cur.type === 'p' && prev && !sentenceEnd(prev.text) && !CAPTION.test(l.text) && !l.capLine;
+      if (midSentence && !eqs.length) deferred.push(...floats);
+      else { endBlock(); if (floats.length) blocks.push({ type: 'fig', figs: floats }); if (eqs.length) blocks.push({ type: 'fig', figs: eqs }); }
+    }
+    if (l.drop) continue;
+    const t = l.text;
+    if (/^(box|fig(ure)?\.?|table|exhibit|chart)\s*[\w.]+\s*[:.—–-]?\s*\(?(continued|cont(\.|'d))\)?$/i.test(t)) { prev = l; continue; }
+    const small = l.size < body * 0.92;
+    // footnotes: small text in the bottom band -> Notes section
+    if (small && l.y < l.ph * 0.3 && !CAPTION.test(t) && !inRefs) {
+      const starts = FOOTMARK.test(t) || (l.parts[0] && l.parts[0].sup);
+      if (starts || !note || note.page !== l.page) {
+        if (l.page === 1 && !starts && !note) { prev = l; continue; }
+        note = { page: l.page, lines: [] };
+        notes.push(note);
+      }
+      note.lines.push({ ...l, html: lineHtml(l) });
+      continue; // body paragraphs continue past footnotes
+    }
+    // page-1 sidebars, affiliations, journal furniture in small type
+    if (small && l.page === 1 && !CAPTION.test(t)) { prev = l; continue; }
+    // keywords line -> categories
+    if (KEYWORDS.test(t) && l.page <= 2) {
+      cur && endBlock();
+      blocks.push({ type: 'keywords', text: t.replace(KEYWORDS, '') });
+      prev = l;
+      continue;
+    }
+    // abstract label (inline or standalone)
+    const abs = ABSTRACT.exec(t);
+    if (abs && l.page <= 2 && blocks.every((b) => b.type !== 'h')) {
+      endBlock();
+      const rest = t.slice(abs[0].length);
+      cur = { type: 'p', lines: [], lead: true };
+      if (rest) cur.lines.push({ ...l, text: rest, html: esc(rest) });
+      prev = l;
+      continue;
+    }
+    // figures and tables collected after the reference list
+    if (inRefs && CAPTION.test(t) && (l.figBefore || l.y > l.ph * 0.8)) inRefs = false;
+    const isCaption = (CAPTION.test(t) || SUPP.test(t)) && !inRefs;
+    const last = cur && cur.type === 'h' ? cur : null;
+    // second line of a wrapped heading
+    if (last && last.lines.length < 3 && prev && prev.page === l.page && prev.y - l.y < l.size * 2 &&
+      Math.abs(last.size - l.size) < 0.6 && !NUMBERED.test(t) && !KNOWN.test(squash(last.lines[0].text)) &&
+      (/^\p{Ll}/u.test(t) || (l.bold && last.lines.every((x) => x.bold))) && t.length < 100) {
+      last.lines.push({ ...l, html: esc(t) });
+      prev = l;
+      continue;
+    }
+    const lvl = isCaption ? 0 : headingLevel(l, inRefs);
+    if (lvl) {
+      {
+        endBlock();
+        cur = { type: 'h', level: lvl, size: l.size, lines: [{ ...l, html: esc(t) }] };
+      }
+      inRefs = REFS.test(t) ? true : (lvl === 2 ? false : inRefs);
+      if (inRefs) seenRefs = true;
+      prev = l;
+      continue;
+    }
+    // "Source: ..." / "Note: ..." under a figure or table
+    if (SOURCE.test(t) && !inRefs && t.length > 8) {
+      endBlock();
+      cur = { type: 'src', lines: [{ ...l, html: lineHtml(l) }] };
+      prev = l;
+      continue;
+    }
+    if (cur && cur.type === 'src' && prev && prev.page === l.page && prev.y - l.y > 0 && prev.y - l.y < l.size * 1.8 && Math.abs(l.size - prev.size) < 0.6 && !isCaption) {
+      cur.lines.push({ ...l, html: lineHtml(l) });
+      prev = l;
+      continue;
+    }
+    // debris: axis labels, table cells, equation fragments, small floating text
+    if (!isCaption && letters(t) < 0.45 && t.length < 120 && !inRefs) { prev = l; continue; }
+    if (!isCaption && small && !inRefs && !(cur && cur.type === 'cap')) {
+      if (t.length < 60 || l.size < body * 0.75) { prev = l; continue; }
+    }
+    if (BULLET.test(t) && !inRefs && !isCaption) {
+      endBlock();
+      cur = { type: 'li', lines: [{ ...l, text: t.replace(BULLET, ''), html: lineHtml(l).replace(BULLET, '') }] };
+      prev = l;
+      continue;
+    }
+
+    const html = lineHtml(l);
+    if (isCaption) {
+      endBlock();
+      cur = { type: 'cap', size: l.size, lines: [{ ...l, html }] };
+      prev = l;
+      continue;
+    }
+    if (inRefs) {
+      const startsEntry = /^(\[\d+\]|\d{1,3}\.\s|\d{1,3}\s+[A-Z])/.test(t);
+      const outdent = prev && cur && cur.type === 'ref' && prev.page === l.page && l.x0 < prev.x0 - l.size * 0.5;
+      if (!cur || cur.type !== 'ref' || startsEntry || outdent ||
+        (prev && sentenceEnd(prev.text) && prev.page === l.page && prev.y - l.y > l.size * 1.6)) {
+        endBlock();
+        cur = { type: 'ref', lines: [] };
+      }
+      cur.lines.push({ ...l, html });
+      prev = l;
+      continue;
+    }
+    // paragraphs
+    let brk = !cur || (cur.type !== 'p' && cur.type !== 'li');
+    if (!brk && prev) {
+      const typical = widthByPage.get(l.page) || l.pw * 0.4;
+      const dy = prev.y - l.y;
+      // same column: we moved down the page and stayed near the same left edge
+      const samePlace = prev.page === l.page && dy > 0 && dy < l.size * 6 && Math.abs(l.x0 - prev.x0) < typical * 0.5;
+      if (cur.type === 'cap' && l.size < body * 0.95 && samePlace && dy < l.size * 2) brk = false;
+      else if (samePlace) {
+        const lead = (Math.abs(l.size - body) < 1 && gapByPage.get(l.page)) || l.size * 1.2;
+        if (dy > Math.max(lead * 1.4, Math.max(prev.size, l.size) * 1.3)) brk = true;
+        else if (l.x0 > prev.x0 + l.size * 0.8 && sentenceEnd(prev.text)) brk = true;
+        else if (prev.width < typical * 0.8 && sentenceEnd(prev.text) && l.x0 <= prev.x0 + l.size) brk = true;
+      } else {
+        // column or page change: continue the paragraph unless the last one ended
+        brk = prev.width < typical * 0.6 || (sentenceEnd(prev.text) && prev.width < typical * 0.9);
+        // a first-line indent on the new page or column starts a paragraph
+        if (!brk && sentenceEnd(prev.text)) {
+          const col = all.filter((o) => o.page === l.page && Math.abs(o.size - body) < 1 && Math.abs(o.x0 - l.x0) < typical * 0.3).map((o) => o.x0);
+          if (col.length >= 4 && l.x0 > Math.min(...col) + l.size * 0.8) brk = true;
+        }
+      }
+      if (Math.abs(l.size - prev.size) > body * 0.15 && cur.type !== 'cap') brk = true;
+    }
+    if (cur && cur.type === 'cap' && !((l.size < body * 0.95 || l.capLine) && prev && prev.page === l.page && prev.y - l.y < l.size * 2)) brk = true;
+    else if (cur && cur.type === 'cap') brk = false;
+    if (brk) { endBlock(); cur = { type: 'p', lines: [] }; }
+    cur.lines.push({ ...l, html });
+    prev = l;
+  }
+  endBlock();
+  // p(no full stop) [fig] [cap] [src] p(lowercase start) -> one paragraph, figure after it
+  for (let i = 0; i < blocks.length; i++) {
+    const a = blocks[i];
+    if (a.type !== 'p' || !a.lines.length || sentenceEnd(a.lines[a.lines.length - 1].text)) continue;
+    let j = i + 1;
+    while (blocks[j] && (blocks[j].type === 'fig' && !blocks[j].figs.some((f) => f.eq) || blocks[j].type === 'cap' || blocks[j].type === 'src')) j++;
+    const b = blocks[j];
+    if (j === i + 1 || !b || b.type !== 'p' || !/^[\p{Ll}(\d,;]/u.test(b.lines[0].text)) continue;
+    a.lines.push(...b.lines);
+    blocks.splice(j, 1);
+    blocks.splice(i + 1, 0, ...blocks.splice(i + 1, j - i - 1)); // keep figure/caption order, now after the paragraph
+    i--;
+  }
+  if (tailFigs.length) blocks.push({ type: 'fig', figs: tailFigs });
+
+  // ---------- 6. blocks -> HTML ----------
+  const linkify = (h) => h
+    .replace(/(https?:\/\/[^\s<>"]+[^\s<>".,;:)\]'])/g, '<a href="$1">$1</a>')
+    .replace(/(^|[^/\w.])(?:doi:\s*)?(10\.\d{4,9}\/[^\s<>"]+[^\s<>".,;:)\]'])/gi, (m, pre, doi) => `${pre}<a href="https://doi.org/${doi}">${doi}</a>`);
+  const joinLines = (ls) => {
+    let out = '';
+    let lastText = '';
+    for (const l of ls) {
+      const h = l.html;
+      if (!out) out = h;
+      else if (/\p{Ll}-$/u.test(lastText) && /^\p{Ll}/u.test(l.text)) out = out.replace(/-$/, '') + h;
+      else out += ' ' + h;
+      lastText = l.text;
+    }
+    return out;
+  };
+  const categories = [];
+  let html = '';
+  let refsOpen = false;
+  let listOpen = false;
+  const closeRefs = () => {
+    if (refsOpen) { html += '</ol>'; refsOpen = false; }
+    if (listOpen) { html += '</ul>'; listOpen = false; }
+  };
+  const addressy = (b) => {
+    if (b.lines.some((l) => l.page > 2)) return false;
+    const text = b.lines.map((l) => l.text).join(' ');
+    const avg = text.length / b.lines.length;
+    return (/[\w.+-]+@[\w-]+\.[\w.]+/.test(text) && avg < 70) || (avg < 45 && b.lines.length >= 2 && AFFIL.test(text));
+  };
+  let pendingFigs = [];
+  const figHtml = (f, cap) => `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`;
+  const eqHtml = (f) => `<p><img src="${f.src}" alt="" data-wk-math="${f.cssW}"></p>`;
+  const flushFigs = () => { for (const f of pendingFigs) if (f.src) html += f.eq ? eqHtml(f) : figHtml(f, ''); pendingFigs = []; };
+  for (const b of blocks) {
+    if (b.type === 'fig') { flushFigs(); closeRefs(); pendingFigs = b.figs.slice(); continue; }
+    if (b.type === 'src') {
+      flushFigs();
+      closeRefs();
+      const note = linkify(joinLines(b.lines)).replace(/^(\s*)(sources?|notes?|data)\s*:/i, (m, sp, w) => `${sp}<i>${w}:</i>`);
+      if (html.endsWith('</figcaption></figure>')) html = html.slice(0, -'</figcaption></figure>'.length) + `<br><small>${note}</small></figcaption></figure>`;
+      else if (html.endsWith('</figure>')) html = html.slice(0, -'</figure>'.length) + `<figcaption><small>${note}</small></figcaption></figure>`;
+      else html += `<p><small>${note}</small></p>`;
+      continue;
+    }
+    if (b.type !== 'cap') flushFigs();
+    if (b.type === 'keywords') {
+      categories.push(...b.text.split(/[,;·•]|\s{2,}/).map(squash).filter((k) => k && k.length < 40));
+      continue;
+    }
+    if (!b.lines.length) continue;
+    if (b.type === 'h') {
+      closeRefs();
+      const text = squash(b.lines.map((l) => l.text).join(' '));
+      if (ABSTRACT.test(text) && text.length < 20) continue; // the lead needs no heading
+      html += `<h${b.level}>${esc(text)}</h${b.level}>`;
+      continue;
+    }
+    if (b.type === 'li') {
+      if (refsOpen) { html += '</ol>'; refsOpen = false; }
+      if (!listOpen) { html += '<ul>'; listOpen = true; }
+      html += `<li>${linkify(joinLines(b.lines))}</li>`;
+      continue;
+    }
+    if (b.type === 'ref') {
+      if (listOpen) { html += '</ul>'; listOpen = false; }
+      if (!refsOpen) { html += '<ol>'; refsOpen = true; }
+      let body2 = joinLines(b.lines);
+      const m = body2.match(/^\[(\d+)\]\s*/) || body2.match(/^(\d{1,3})\.\s+/);
+      if (m) body2 = body2.slice(m[0].length);
+      html += `<li${m ? ` value="${m[1]}"` : ''}>${linkify(body2)}</li>`;
+      continue;
+    }
+    closeRefs();
+    if (b.type === 'p' && !b.lead && addressy(b)) continue;
+    const inner = linkify(joinLines(b.lines));
+    if (b.type === 'cap') {
+      const cap = CAPTION.label(inner);
+      pendingFigs = pendingFigs.filter((f) => f.src);
+      for (const e of pendingFigs.filter((f) => f.eq)) html += eqHtml(e);
+      pendingFigs = pendingFigs.filter((f) => !f.eq);
+      if (pendingFigs.length) {
+        const last = pendingFigs.pop();
+        flushFigs();
+        html += figHtml(last, cap);
+      } else html += `<p>${cap}</p>`;
+    } else {
+      const plain = squash(inner.replace(/<[^>]+>/g, ''));
+      // lone chart labels, equation numbers, "(PDF)" stubs
+      if (plain.length < 15 || (b.lines.length === 1 && plain.length < 32 && !/[.!?:]$/.test(plain))) continue;
+      html += `<p>${inner}</p>`;
+    }
+  }
+  flushFigs();
+  closeRefs();
+  if (notes.length) {
+    const items = notes.map((n) => {
+      let h = joinLines(n.lines).replace(/^<sup>([^<]+)<\/sup>\s*/, '$1 ');
+      const m = h.match(/^(\d{1,3})\s+(?=\S)/);
+      if (m) h = h.slice(m[0].length);
+      return `<li${m ? ` value="${m[1]}"` : ''}>${linkify(h)}</li>`;
+    }).join('');
+    const notesHtml = `<h2>Notes</h2><ol>${items}</ol>`;
+    const at = html.search(/<h2>(\d+(\.\d+)*\.?\s+)?(references|bibliography|works cited|literature cited)/i);
+    html = at === -1 ? html + notesHtml : html.slice(0, at) + notesHtml + html.slice(at);
+  }
+
+  // ---------- 7. metadata ----------
+  const rows = [['Pages', String(numPages)]];
+  let siteName = 'PDF document';
+  let published = '';
+  const arx = firstPageRaw.match(/arXiv:\s*(\d{4}\.\d{4,5})(v\d+)?/i);
+  if (arx) {
+    siteName = 'arXiv';
+    rows.push(['arXiv', { text: arx[1] + (arx[2] || ''), href: `https://arxiv.org/abs/${arx[1]}${arx[2] || ''}` }]);
+    const d = firstPageRaw.match(/arXiv:\S+\s+\[[^\]]+\]\s+(\d{1,2}\s+[A-Z][a-z]{2}\s+\d{4})/);
+    if (d) published = d[1];
+  }
+  const doi = firstPageRaw.match(/\b(10\.\d{4,9}\/[^\s"<>,;]+[^\s"<>,;.)\]])/);
+  if (doi) rows.push(['DOI', { text: doi[1], href: 'https://doi.org/' + doi[1] }]);
+  if (!published && info.CreationDate) {
+    const m = String(info.CreationDate).match(/D:(\d{4})(\d{2})?(\d{2})?/);
+    if (m) published = `${m[1]}-${m[2] || '01'}-${m[3] || '01'}`;
+  }
+  const subj = squash(info.Subject);
+  if (subj && subj.length < 120) rows.push(['Subject', subj]);
+  if (!categories.length && info.Keywords) categories.push(...String(info.Keywords).split(/[,;]/).map(squash).filter((k) => k && k.length < 40));
+  if (fileName) rows.push(['File', fileName]);
+
+  return {
+    kind: 'pdf',
+    html,
+    title,
+    siteName,
+    byline,
+    published,
+    lang: '',
+    liveH1s: [],
+    section: '',
+    categories,
+    leadImage: null,
+    rows,
+    links: [...links.keys()].filter((u) => !/doi\.org|arxiv\.org\/abs/i.test(u)).slice(0, 25).map((u) => ({ href: u, text: u })),
+    sourceLabel: fileName || title,
+    sourceHref,
+    host: '',
+  };
+}
