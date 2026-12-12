@@ -1,0 +1,349 @@
+// Self-contained CI test suite using synthetic / openly licensed fixtures.
+// Runs in GitHub Actions and locally via `npm run test:ci`.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { createCanvas } from '@napi-rs/canvas';
+import { createWorker } from 'tesseract.js';
+import { pdfToInput } from '../extension/pdf-parse.mjs';
+
+const require = createRequire(import.meta.url);
+const { JSDOM, VirtualConsole } = require('jsdom');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const EXT = path.join(here, '..', 'extension');
+const SRC = ['readability.js', 'extract.js', 'tex.js', 'core.js', 'wiki-css.js'].map((f) => fs.readFileSync(path.join(EXT, f), 'utf8'));
+const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+function runWeb(html, url) {
+  const dom = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
+  const w = dom.window;
+  w.Element.prototype.scrollTo = function () {};
+  w.matchMedia = () => ({ matches: false });
+  SRC.forEach((s) => w.eval(s));
+  const input = w.WikifyExtract(w.document, url);
+  assert(input, `WikifyExtract returned null for ${url}`);
+  const root = w.WikifyCore.build(input, { doc: w.document, theme: 'light' });
+  const res = { root, content: root.querySelector('.content'), window: w };
+  return res;
+}
+
+// 1. Web: English article with TeX math, CNBC-style chart widget, WHO-style nested headings, and citations
+{
+  const html = `<!doctype html><html lang="en"><head><title>Sample Science Article – Example News</title>
+    <meta property="og:site_name" content="Example News">
+    <meta name="author" content="Ada Lovelace">
+    <meta property="article:published_time" content="2026-05-01T10:00:00Z">
+  </head><body><article>
+    <h1>Sample Science Article</h1>
+    <p>Researchers verified Einstein's identity <span class="math-tex">\\(a^2 + b^2 = c^2\\)</span> across multiple trials, confirming earlier results from <a href="https://example.org/study">the primary study</a> and related experimental data.</p>
+    <script type="math/tex; mode=display">\\boxed{E = mc^2} \\tag{1}</script>
+    <p>Another expression uses cancellation: <span class="math-tex">\\(\\cancel{x} + 1\\)</span>.</p>
+    <div class="InteractiveChart-container"><span>RT Quote</span><p>Last | 4:59 PM EST</p></div>
+    <div class="InteractiveChart-caption">Yen moves so far this year</div>
+    <p>The measurements remained consistent throughout the entire observation period across all participating laboratories and instruments.</p>
+    <div>
+      <li><strong>Major Findings</strong></li>
+      <p>The main experiment produced clear evidence of stability across temperature ranges in all tested chambers.</p>
+      <p><strong>Subgroup Analysis</strong></p>
+      <p>Within the subgroup analysis, higher frequency samples yielded lower variance and sharper peaks across detectors.</p>
+      <p><a href="https://example.org/facts-1">Stability fact sheet</a></p>
+      <p><a href="https://example.org/facts-2">Detector fact sheet</a></p>
+    </div>
+    <div class="ad-slot"><p>Advertisement</p></div>
+    <p>Subscribe to our daily newsletter makes it easier.</p>
+    <h2>Related Articles</h2>
+    <p>You should also read these unrelated stories from last month.</p>
+  </article></body></html>`;
+
+  const { root, content, window } = runWeb(html, 'https://example.com/science/sample');
+  const text = squash(content.textContent);
+  assert.equal(squash(root.querySelector('.title').textContent), 'Sample Science Article');
+  assert(!text.includes('Yen moves so far this year'), 'InteractiveChart-caption should be stripped');
+  assert(!text.includes('Last | 4:59 PM EST'), 'Chart timestamp should be stripped');
+  assert(!text.includes('Advertisement'), 'Ad label should be stripped');
+  assert(!text.includes('Related Articles'), 'Junk section heading should be stripped');
+
+  // MathML checks
+  const eq = content.querySelector('.wk-eq');
+  assert(eq, 'Display equation wrapper .wk-eq should exist');
+  assert(eq.querySelector('math[display="block"]'), 'Display MathML should exist');
+  assert.equal(squash(eq.querySelector('.wk-eqno').textContent), '(1)', 'Tag number (1) should render');
+  assert(content.querySelector('menclose[notation~="box"]'), '\\boxed should render <menclose notation="box">');
+  assert(content.querySelector('menclose[notation~="updiagonalstrike"]'), '\\cancel should render <menclose>');
+
+  // Heading hierarchy & See also
+  const heads = [...content.querySelectorAll('h2, h3')].map((h) => `${h.tagName}:${squash(h.textContent)}`);
+  assert(heads.includes('H2:Major Findings'), 'Topic li should be H2');
+  assert(heads.includes('H3:Subgroup Analysis'), 'Subtopic should be H3 under H2');
+  assert(heads.includes('H2:See also'), 'Lone links should collect into See also');
+  assert(content.querySelector('.references li'), 'External citation should be numbered in References');
+  window.close();
+}
+
+// 2. Web: Multi-language boilerplate and captions (French, Spanish, German, Japanese)
+{
+  const cases = [
+    {
+      lang: 'fr',
+      url: 'https://exemple.fr/article',
+      title: 'Découverte scientifique majeure',
+      body: `<p>Les chercheurs ont publié une étude approfondie sur l'évolution des écosystèmes marins dans l'Atlantique Nord au cours des dernières décennies.</p>
+             <p>Publicité</p>
+             <p>Abonnez-vous pour lire la suite de cet article.</p>
+             <p>Mis à jour : 12 décembre 2026</p>
+             <figure><img src="https://exemple.fr/photo.jpg" alt="Océan Atlantique"><figcaption>Crédit photo : AFP</figcaption></figure>
+             <p>Les observations confirment une augmentation progressive de la température de surface et une migration vers le nord de plusieurs espèces côtières.</p>
+             <h2>À lire aussi</h2><p>Autres articles du jour.</p>`,
+      keep: 'Les chercheurs ont publié',
+      drop: ['Publicité', 'Abonnez-vous', 'À lire aussi'],
+      capCheck: 'Credit: AFP',
+    },
+    {
+      lang: 'es',
+      url: 'https://ejemplo.es/articulo',
+      title: 'Avance en energía solar',
+      body: `<p>Un equipo internacional ha desarrollado nuevas células fotovoltaicas con mayor eficiencia en condiciones de baja luminosidad durante el invierno.</p>
+             <p>Publicidad</p>
+             <p>Para seguir leyendo, suscríbete ahora.</p>
+             <h2>Artículos relacionados</h2><p>Más noticias de hoy.</p>`,
+      keep: 'células fotovoltaicas',
+      drop: ['Publicidad', 'Para seguir leyendo', 'Artículos relacionados'],
+    },
+    {
+      lang: 'de',
+      url: 'https://beispiel.de/artikel',
+      title: 'Fortschritt in der Batterieforschung',
+      body: `<p>Wissenschaftler haben einen neuen Festkörperelektrolyten vorgestellt, der höhere Ladezyklen und verbesserte thermische Stabilität ermöglicht.</p>
+             <p>Anzeige</p>
+             <p>Dieser Artikel ist nur für Abonnenten.</p>
+             <h2>Mehr zum Thema</h2><p>Weitere Meldungen.</p>`,
+      keep: 'Festkörperelektrolyten',
+      drop: ['Anzeige', 'nur für Abonnenten', 'Mehr zum Thema'],
+    },
+    {
+      lang: 'ja',
+      url: 'https://example.jp/article',
+      title: '新しい観測技術の開発',
+      body: `<p>研究チームは高精度な宇宙望遠鏡のセンサー開発に成功し、遠方銀河の観測データが大幅に改善されたと発表しました。従来の検出器と比べて感度が約三倍に向上し、微弱な赤外線信号も安定して捉えることができます。</p>
+             <p>研究チームは今後さらに観測範囲を広げ、初期宇宙の星形成プロセスを詳細に調査する計画を進めています。国際共同プロジェクトとして複数の天文台とデータを共有し、来年度から本格的な連続観測を開始する予定です。</p>
+             <p>また、新しい冷却機構の導入によって長時間の連続稼働が可能となり、雑音レベルを大幅に抑えることにも成功しました。これらの成果は学術誌にも掲載され、天文学の新たな発展につながると期待されています。</p>
+             <p>広告</p>
+             <p>続きを読む</p>
+             <h2>関連記事</h2><p>おすすめの他の記事。</p>`,
+      keep: '宇宙望遠鏡',
+      drop: ['広告', '続きを読む', '関連記事'],
+    },
+  ];
+  for (const c of cases) {
+    const html = `<!doctype html><html lang="${c.lang}"><head><title>${c.title}</title></head><body><article><h1>${c.title}</h1>${c.body}</article></body></html>`;
+    const { root, content, window } = runWeb(html, c.url);
+    const t = squash(content.textContent);
+    assert(t.includes(c.keep), `${c.lang}: expected body text "${c.keep}"`);
+    for (const d of c.drop) assert(!t.includes(d), `${c.lang}: expected "${d}" to be stripped`);
+    if (c.capCheck) {
+      const cap = squash((root.querySelector('.thumbcaption, .ib-caption') || {}).textContent);
+      assert(cap.includes(c.capCheck), `${c.lang}: expected normalized credit "${c.capCheck}", got "${cap}"`);
+    }
+    window.close();
+  }
+}
+
+// 3. TeX -> MathML stress checks
+{
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
+  const w = dom.window;
+  w.eval(fs.readFileSync(path.join(EXT, 'tex.js'), 'utf8'));
+  const conv = (t, d = false) => w.WikifyTeX.convert(t, d);
+  for (const tex of [
+    '{a \\over b}',
+    '{n \\choose k}',
+    '\\xrightarrow[n\\to\\infty]{f}',
+    '\\substack{i=1 \\\\ i\\neq j}',
+    '\\boxed{x - y}',
+    '\\cancel{a + b}',
+    'x \\equiv 1 \\pmod{p}',
+    '\\not\\in S',
+    '\\begin{alignedat}{2} x &= 1 &\\quad y &= 2 \\end{alignedat}',
+    '\\unknowncmd{z}',
+  ]) {
+    const mm = conv(tex, true);
+    assert(mm && mm.includes('<math'), `TeX failed for ${tex}`);
+    assert(!mm.includes('\\unknowncmd'), 'Unknown commands should render without raw backslash');
+  }
+  assert(conv('a - b').includes('<mo>−</mo>'), 'Minus operator should use U+2212');
+  assert.equal(w.WikifyTeX.tag('E=mc^2 \\tag{4a}'), '4a');
+  w.close();
+}
+
+// Helper to build valid PDFs in memory for text + table + sidebar + scan OCR tests
+function buildPdf(pagesSpec) {
+  const objs = [];
+  const addObj = (body) => { objs.push(body); return objs.length; };
+  const catalogId = addObj(''); // 1
+  const pagesId = addObj(''); // 2
+  const fontRegId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'); // 3
+  const fontBoldId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'); // 4
+  const pageIds = [];
+  for (const spec of pagesSpec) {
+    const xobjs = [];
+    if (spec.image) {
+      const imgId = addObj([`<< /Type /XObject /Subtype /Image /Width ${spec.image.w} /Height ${spec.image.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${spec.image.buf.length} >>\nstream\n`, spec.image.buf, '\nendstream']);
+      xobjs.push(`/Im0 ${imgId} 0 R`);
+    }
+    const stream = spec.stream;
+    const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
+    const xobjDict = xobjs.length ? ` /XObject << ${xobjs.join(' ')} >>` : '';
+    const pageId = addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontRegId} 0 R /F2 ${fontBoldId} 0 R >>${xobjDict} >> /Contents ${contentId} 0 R >>`);
+    pageIds.push(pageId);
+  }
+  objs[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
+  objs[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
+
+  const chunks = [];
+  const offsets = [];
+  let len = 0;
+  const push = (v) => { const b = typeof v === 'string' ? Buffer.from(v, 'latin1') : v; chunks.push(b); len += b.length; };
+  push('%PDF-1.4\n');
+  for (let i = 0; i < objs.length; i++) {
+    offsets.push(len);
+    push(`${i + 1} 0 obj\n`);
+    const body = objs[i];
+    if (typeof body === 'string') push(body);
+    else body.forEach(push);
+    push('\nendobj\n');
+  }
+  const xref = len;
+  push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`);
+  for (const off of offsets) push(String(off).padStart(10, '0') + ' 00000 n \n');
+  push(`trailer\n<< /Size ${objs.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Uint8Array(Buffer.concat(chunks));
+}
+const pdfEsc = (s) => s.replace(/[()\\]/g, (c) => '\\' + c);
+const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${pdfEsc(str)}) Tj ET\n`;
+
+// 4. PDF: structured text, HTML table reconstruction, and boxed sidebar separation
+{
+  let s1 = '';
+  s1 += pdfText(72, 720, 20, 'F2', 'Open Benchmark Report');
+  s1 += pdfText(72, 690, 11, 'F1', 'Jane Doe');
+  s1 += pdfText(72, 660, 12, 'F2', 'Abstract');
+  s1 += pdfText(72, 642, 10, 'F1', 'This open technical report evaluates synthetic tables and boxed sidebars in PDF documents.');
+  s1 += pdfText(72, 610, 14, 'F2', '1. Introduction');
+  s1 += pdfText(72, 588, 10, 'F1', 'Main column text runs down the left side of the page without being broken by');
+  s1 += pdfText(72, 574, 10, 'F1', 'any adjacent sidebar box on the right side of the layout.');
+  // Narrow right-hand sidebar box (x=340..540, y=470..620) with 9pt prose lines
+  s1 += '0.94 g 340 470 200 150 re f 0 g\n';
+  s1 += pdfText(352, 598, 12, 'F2', 'Sidebar Summary');
+  s1 += pdfText(352, 578, 9, 'F1', 'This shaded sidebar contains independent notes');
+  s1 += pdfText(352, 565, 9, 'F1', 'that should render inside a blockquote after');
+  s1 += pdfText(352, 552, 9, 'F1', 'the main paragraph finishes cleanly.');
+  s1 += pdfText(352, 535, 9, 'F1', 'Key details remain intact inside the box.');
+  // Continue main text below sidebar
+  s1 += pdfText(72, 430, 14, 'F2', '2. Results');
+  s1 += pdfText(72, 408, 10, 'F1', 'Table 1: Model accuracy and latency across benchmarks.');
+  // Ruled table at y=280..390
+  s1 += '0.5 w 72 390 m 480 390 l S 72 372 m 480 372 l S 72 320 m 480 320 l S\n';
+  s1 += pdfText(76, 376, 10, 'F2', 'Model');
+  s1 += pdfText(220, 376, 10, 'F2', 'Accuracy');
+  s1 += pdfText(340, 376, 10, 'F2', 'Latency');
+  s1 += pdfText(76, 356, 10, 'F1', 'Baseline');
+  s1 += pdfText(220, 356, 10, 'F1', '82.4%');
+  s1 += pdfText(340, 356, 10, 'F1', '14.2 ms');
+  s1 += pdfText(76, 340, 10, 'F1', 'Compact');
+  s1 += pdfText(220, 340, 10, 'F1', '89.1%');
+  s1 += pdfText(340, 340, 10, 'F1', '9.8 ms');
+  s1 += pdfText(76, 324, 10, 'F1', 'Large');
+  s1 += pdfText(220, 324, 10, 'F1', '93.7%');
+  s1 += pdfText(340, 324, 10, 'F1', '21.5 ms');
+
+  const bytes = buildPdf([{ stream: s1 }]);
+  const input = await pdfToInput(pdfjs, bytes, {
+    fileName: 'benchmark.pdf',
+    makeCanvas: (w, h) => createCanvas(w, h),
+    standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
+  });
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
+  const w = dom.window;
+  w.matchMedia = () => ({ matches: false });
+  SRC.slice(3).forEach((s) => w.eval(s)); // core.js, wiki-css.js
+  const root = w.WikifyCore.build(input, { doc: w.document, theme: 'light' });
+  const content = root.querySelector('.content');
+
+  assert.equal(squash(root.querySelector('.title').textContent), 'Open Benchmark Report');
+  const bq = content.querySelector('blockquote');
+  assert(bq, 'Narrow prose sidebar should render as <blockquote>');
+  assert(squash(bq.textContent).includes('Sidebar Summary'), 'Sidebar title should be preserved');
+  assert(squash(bq.textContent).includes('Key details remain intact'), 'Sidebar body should be preserved');
+  const tbl = content.querySelector('.table-wrap table.wikitable');
+  assert(tbl, 'Positioned-text table should rebuild as <table class="wikitable">');
+  assert(squash(tbl.querySelector('caption').textContent).includes('Table 1:'), 'Table caption should be preserved');
+  assert.equal(tbl.querySelectorAll('tbody tr').length, 3, 'Table should have 3 data rows');
+  assert.equal(squash(tbl.querySelector('tbody tr td:nth-child(2)').textContent), '82.4%');
+  w.close();
+}
+
+// 5. PDF: local OCR on a scanned image-only PDF
+{
+  const c = createCanvas(900, 1200);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, 900, 1200);
+  ctx.fillStyle = '#000';
+  ctx.font = 'bold 42px sans-serif';
+  ctx.fillText('Scanned Archive Memo', 70, 120);
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillText('1. Overview', 70, 220);
+  ctx.font = '22px sans-serif';
+  ctx.fillText('This page is an embedded scan with zero text operators.', 70, 275);
+  ctx.fillText('Local optical character recognition recovers the prose.', 70, 310);
+  const jpg = c.toBuffer('image/jpeg', 95);
+
+  const bytes = buildPdf([{
+    image: { w: 900, h: 1200, buf: jpg },
+    stream: 'q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n',
+  }]);
+  let worker = null;
+  const ocr = async (canvas) => {
+    if (!worker) worker = await createWorker('eng', 1, { langPath: path.resolve('node_modules/@tesseract.js-data/eng/4.0.0_best_int'), cacheMethod: 'none' });
+    const { data } = await worker.recognize(canvas.toBuffer('image/png'), {}, { blocks: true });
+    const out = [];
+    for (const blk of data.blocks || []) for (const par of blk.paragraphs || []) for (const ln of par.lines || []) {
+      const text = squash(ln.text);
+      if (text && ln.bbox) out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1 });
+    }
+    return out;
+  };
+  let input;
+  try {
+    input = await pdfToInput(pdfjs, bytes, {
+      fileName: 'scanned-memo.pdf',
+      makeCanvas: (w, h) => createCanvas(w, h),
+      standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
+      ocr,
+    });
+  } finally {
+    if (worker) await worker.terminate();
+  }
+  assert(input.title.includes('Scanned Archive Memo'), `Expected OCR title, got "${input.title}"`);
+  assert(input.rows.some(([k, v]) => k === 'Text source' && v === 'OCR (local)'), 'Infobox should report local OCR');
+  assert(input.html.includes('1. Overview'), 'OCR should detect numbered heading');
+  assert(input.html.includes('optical character recognition'), 'OCR should recover body prose');
+  assert(!input.html.includes('<figure>'), 'Full-page scan image should not emit as duplicate figure');
+}
+
+// 6. The vendored browser OCR bundle exports only a default object: the viewer must not
+// destructure a named createWorker from it (that broke OCR in Chrome once).
+{
+  const esm = fs.readFileSync(path.join(EXT, 'vendor/tesseract/tesseract.esm.min.js'), 'utf8');
+  const viewer = fs.readFileSync(path.join(EXT, 'viewer.js'), 'utf8');
+  const named = /export\s*\{[^}]*\bcreateWorker\b/.test(esm);
+  assert(named || /mod\.default/.test(viewer), 'viewer.js must read createWorker from the default export');
+  for (const f of ['worker.min.js', 'tesseract-core-lstm.wasm.js', 'eng.traineddata.gz']) {
+    assert(fs.existsSync(path.join(EXT, 'vendor/tesseract', f)), `missing vendored OCR file ${f}`);
+  }
+}
+
+console.log('✓ All CI checks passed (web, math, multi-lang, PDF tables, PDF sidebars, scanned PDF OCR)');

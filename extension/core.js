@@ -21,17 +21,17 @@ self.WikifyCore = (() => {
 
   // ---------- patterns (tuned against captured pages; see test/) ----------
   // class/id tokens of page furniture. Matched as whole tokens split on space, - and _.
-  const JUNK_CLS = /(?:^|[\s_-])(ad|ads|adv|advert|adverts|advertisement|advertisements|adslot|adunit|adwrapper|dfp|sponsor|sponsored|promo|promos|promotion|newsletter|newsletters|signup|subscribe|subscription|related|recirc|recirculation|recommended|recommendations|outbrain|taboola|disqus|share|sharing|sharebar|social|socials|comments|comment-count|trending|mostpopular|most-popular|most-read|breadcrumb|breadcrumbs|reprints|print-info|author-bio|authorbio|bio-box|tag-list|taglist|topic-list|topics|tags|inline-cta|cta|live-updates-count)(?=$|[\s_-])/i;
+  const JUNK_CLS = /(?:^|[\s_-])(ad|ads|adv|advert|adverts|advertisement|advertisements|adslot|adunit|adwrapper|dfp|sponsor|sponsored|promo|promos|promotion|newsletter|newsletters|signup|subscribe|subscription|related|recirc|recirculation|recommended|recommendations|outbrain|taboola|disqus|share|sharing|sharebar|social|socials|comments|comment-count|trending|mostpopular|most-popular|most-read|breadcrumb|breadcrumbs|reprints|print-info|author-bio|authorbio|bio-box|tag-list|taglist|topic-list|topics|tags|inline-cta|cta|live-updates-count|interactivechart|stock-?chart|quote-?widget)(?=$|[\s_-])/i;
   const META_CLS = /(?:^|[\s_-])(byline|bylines|dateline|timestamp|timestamps|publish-date|pubdate|published-date|article-meta|meta|kicker|eyebrow|reading-time|read-time|readtime|updated|share-buttons)(?=$|[\s_-])/i;
-  // whole-block labels (ad slots, skip links, widget titles)
-  const LABEL = /^(advertisement|advertisements|advertising|skip advertisement|ad|ads|sponsored( content)?|paid content|partner content|supported by|story continues( below)?( advertisement)?|article continues below( this ad)?|continue reading( the main story| below)?|scroll to continue( with content)?|recommended( stories| for you)?|related( content| articles?| coverage| stories| reading| topics)?|listen to (this|the) (article|story).*|listen( now)?|share( this| full)?( article| story)?.*|share on .*|copy link|link copied|gift (this )?article|save( article)?|print|comments?( \(\d+\))?|follow( us)?.*|read more:?|more:?|see more|show more|load more|view comments|photo|image|video|audio|play video|watch:?|getty images|close|menu|search|loading\.*|sign in|log in|enlarge this image|toggle caption|hide caption|caption|\d+ min(ute)? read|\d+ comments?|[_\-–—*=•·~\s]{3,}|\d+ (updates?|posts?|entries)|rating ?: ?[\d.]+ ?\/ ?\d+|(in|tags?|topics?|filed under|related topics|more on|categories):?|rt quote.*|after hours:.*|pre-?market:.*|quote|summary|companies|key points|highlights|what to know|show (key points|summary))$/i;
-  const PROMO = /^(continue reading (your|this|the) (article|story)|to continue reading|already a subscriber|copyright ©?\s*\d{4}|© ?\d{4} .{0,60}all rights reserved|sign up for|sign up to|subscribe to|subscribe now|subscribe for|subscribers? (only|can)|get the .{0,60}newsletter|get our .{0,60}newsletter|our .{0,30}newsletter|join (our|the) .{0,30}(newsletter|list|community)|already (a subscriber|have an account)|create (an|your free) account|log in or|you have \d+ free articles?|this (article|content) is (for|available to) (subscribers|members)|read (more|the full|our|next):|also read:|see also:|related:|recommended:|watch:|listen:|more on this (story|topic)|more from|download (our|the) app|follow (us|the .{0,40}) on |follow .{0,40} on (facebook|instagram|x|twitter|threads|tiktok|linkedin|youtube)|©|copyright \d|all rights reserved|this (article|story) (was )?(originally|first) (appeared|published)|have a tip\?|send us a tip|contact (the|our) (author|newsroom|reporter)|we (want|would like|'d like) to hear (from you|what you think)|tell us what you think|thank you for (reading|your support)|support (our|independent) journalism|become a (member|subscriber|supporter)|you can (help|support) .{0,40} by|if you (enjoyed|value|liked) this|click here to|tap here to|update(d)? on|updated:|published:|posted:|filed under|see (ap|our|more|the full|all)\b.{0,40}(coverage|here|stories)|already a (member|subscriber)\??|learn more about .{0,40}(membership|subscription|premium)|select an option|vote in (our|the) poll|contact .{0,40}(editor|reporter|author)s? (on|about) this|.{0,30}subscribers can (read|access|get)|our standards:|these highlights were written|unlock (this|more|unlimited)|start your (free )?trial|this content is (not available|unavailable)|for the latest (news|updates).{0,40}(follow|sign up|download))/i;
+  // whole-block labels (ad slots, skip links, widget titles — English + major non-English equivalents)
+  const LABEL = /^(advertisement|advertisements|advertising|skip advertisement|ad|ads|sponsored( content)?|paid content|partner content|supported by|story continues( below)?( advertisement)?|article continues below( this ad)?|continue reading( the main story| below)?|scroll to continue( with content)?|recommended( stories| for you)?|related( content| articles?| coverage| stories| reading| topics)?|listen to (this|the) (article|story).*|listen( now)?|share( this| full)?( article| story)?.*|share on .*|copy link|link copied|gift (this )?article|save( article)?|print|comments?( \(\d+\))?|follow( us)?.*|read more:?|more:?|see more|show more|load more|view comments|photo|image|video|audio|play video|watch:?|getty images|close|menu|search|loading\.*|sign in|log in|enlarge this image|toggle caption|hide caption|caption|\d+ min(ute)? read|\d+ comments?|[_\-–—*=•·~\s]{3,}|\d+ (updates?|posts?|entries)|rating ?: ?[\d.]+ ?\/ ?\d+|(in|tags?|topics?|filed under|related topics|more on|categories):?|rt quote.*|after hours:.*|pre-?market:.*|quote|summary|companies|key points|highlights|what to know|show (key points|summary)|publicité|contenu sponsorisé|lire la suite|lire plus|partager|commentaires?|suivez-nous|s’abonner|se connecter|imprimer|publicidad|anuncio|contenido patrocinado|seguir leyendo|leer más|compartir|comentarios?|síguenos|suscribirse|iniciar sesión|anzeige|werbung|gesponsert|weiterlesen|mehr lesen|teilen|kommentare?|folgen|abonnieren|anmelden|drucken|pubblicità|contenuto sponsorizzato|continua a leggere|leggi di più|condividi|commenti|accedi|publicidade|patrocinado|continuar lendo|leia mais|compartilhar|comentários?|assinar|advertentie|lees verder|lees meer|delen|reacties|реклама|читать далее|поделиться|комментарии|подписаться|войти|広告|続きを読む|もっと見る|シェア|共有|コメント|ログイン|광고|더 보기|공유하기|댓글|로그인|구독|广告|继续阅读|阅读全文|分享|评论|订阅|登录)$/i;
+  const PROMO = /^(continue reading (your|this|the) (article|story)|to continue reading|already a subscriber|copyright ©?\s*\d{4}|© ?\d{4} .{0,60}all rights reserved|sign up for|sign up to|subscribe to|subscribe now|subscribe for|subscribers? (only|can)|get the .{0,60}newsletter|get our .{0,60}newsletter|our .{0,30}newsletter|join (our|the) .{0,30}(newsletter|list|community)|already (a subscriber|have an account)|create (an|your free) account|log in or|you have \d+ free articles?|this (article|content) is (for|available to) (subscribers|members)|read (more|the full|our|next):|also read:|see also:|related:|recommended:|watch:|listen:|more on this (story|topic)|more from|download (our|the) app|follow (us|the .{0,40}) on |follow .{0,40} on (facebook|instagram|x|twitter|threads|tiktok|linkedin|youtube)|©|copyright \d|all rights reserved|this (article|story) (was )?(originally|first) (appeared|published)|have a tip\?|send us a tip|contact (the|our) (author|newsroom|reporter)|we (want|would like|'d like) to hear (from you|what you think)|tell us what you think|thank you for (reading|your support)|support (our|independent) journalism|become a (member|subscriber|supporter)|you can (help|support) .{0,40} by|if you (enjoyed|value|liked) this|click here to|tap here to|update(d)? on|updated:|published:|posted:|filed under|see (ap|our|more|the full|all)\b.{0,40}(coverage|here|stories)|already a (member|subscriber)\??|learn more about .{0,40}(membership|subscription|premium)|select an option|vote in (our|the) poll|contact .{0,40}(editor|reporter|author)s? (on|about) this|.{0,30}subscribers can (read|access|get)|our standards:|these highlights were written|unlock (this|more|unlimited)|start your (free )?trial|this content is (not available|unavailable)|for the latest (news|updates).{0,40}(follow|sign up|download)|pour lire la suite|déjà abonné|abonnez-vous|recevez notre newsletter|tous droits réservés|cet article est réservé aux abonnés|téléchargez l’application|suivez-nous sur|mis à jour\s*:|publié le\b|para seguir leyendo|ya eres suscriptor|suscríbete|recibe nuestro boletín|todos los derechos reservados|contenido exclusivo para suscriptores|descarga nuestra app|síguenos en|actualizado\s*:|publicado el\b|um weiterzulesen|bereits abonnent|jetzt abonnieren|alle rechte vorbehalten|dieser artikel ist nur für abonnenten|folgen sie uns auf|aktualisiert\s*:|veröffentlicht am\b|per continuare a leggere|già abbonato|abbonati|tutti i diritti riservati|seguici su|aggiornato\s*:|pubblicato il\b|para continuar lendo|já é assinante|todos os direitos reservados|siga-nos no|atualizado em|publicado em|om verder te lezen|alle rechten voorbehouden|volg ons op|bijgewerkt\s*:|gepubliceerd op\b|все права защищены|читайте также\s*:|опубликовано\s*:|обновлено\s*:|記事の続きを読むには|無断転載を禁じます|あわせて読みたい|기사 전문을 보려면|무단 전재|함께 보면 좋은|版权所有|延伸阅读\s*[:：]|相关阅读\s*[:：]|更新于|发布于)/i;
   // whole trailing sections
-  const JUNK_HEAD = /^(related( content| articles?| coverage| stories| reading| links| topics| posts)?|recommended( for you| stories| reading| articles)?|more (from|in|on|stories|news|like this|to read|to explore)\b.*|you (may|might) (also|) ?(like|enjoy|be interested in)|read (more|next|this next)( on .*)?|what to read next|up next|trending( now| stories)?|most (popular|read|viewed|shared|emailed)|popular( now| stories)?|newsletters?|sign up.*|subscribe.*|comments?|join the conversation|conversation|about the authors?|about this (author|story)|share this.*|follow us.*|latest( news| stories)?|top stories|editors.? picks|further reading on .*|from our (archive|partners)|sponsored.*|partner content|explore more|keep reading|in case you missed it|tags|topics)$/i;
+  const JUNK_HEAD = /^(related( content| articles?| coverage| stories| reading| links| topics| posts)?|recommended( for you| stories| reading| articles)?|more (from|in|on|stories|news|like this|to read|to explore)\b.*|you (may|might) (also|) ?(like|enjoy|be interested in)|read (more|next|this next)( on .*)?|what to read next|up next|trending( now| stories)?|most (popular|read|viewed|shared|emailed)|popular( now| stories)?|newsletters?|sign up.*|subscribe.*|comments?|join the conversation|conversation|about the authors?|about this (author|story)|share this.*|follow us.*|latest( news| stories)?|top stories|editors.? picks|further reading on .*|from our (archive|partners)|sponsored.*|partner content|explore more|keep reading|in case you missed it|tags|topics|articles? similaires?|à lire aussi|sur le même sujet|pour aller plus loin|les plus lus|artículos relacionados|noticias relacionadas|leer también|te puede interesar|lo más leído|sobre el autor|mehr zum thema|das könnte sie auch interessieren|verwandte artikel|meistgelesen|über den autor|articoli correlati|leggi anche|potrebbe interessarti|più letti|artigos relacionados|leia também|mais lidos|sobre o autor|lees ook|gerelateerde artikelen|meest gelezen|читайте также|по теме|популярное|об авторе|関連記事|おすすめ記事|あわせて読みたい|著者について|관련 기사|많이 본 기사|추천 기사|저자 소개|相关文章|相关新闻|延伸阅读|热门文章|关于作者)$/i;
   // footers that run from the first marker to the end of the article
-  const FOOTER = /^(a version of this (article|story) (appears|appeared)|this (article|story) (appears|appeared) in (the )?print|published in the print edition|order reprints|today.s paper|the times is committed to publishing|we.d like to hear what you think about this|follow the .{0,50}(opinion|section) on|correction:|an earlier version of this (article|story)|editor.?s note:? this (article|story)|clarification:)/i;
-  const REF_HEAD = /^(\d+(\.\d+)*\.?\s+)?(references?( and notes)?|bibliography|works cited|notes|footnotes|endnotes|citations|sources|literature cited|notes and references)$/i;
-  const LINK_NOISE = /^(google scholar|pubmed|pubmed central|pmc free article|crossref|cas|ads|article|mathscinet|scopus|web of science|isi|full text|view article|pdf|abstract|free full text|ref list|medline|search google scholar|link|doi|europe pmc|semantic scholar|view in article|open in new tab|view all references|show all references)$/i;
+  const FOOTER = /^(a version of this (article|story) (appears|appeared)|this (article|story) (appears|appeared) in (the )?print|published in the print edition|order reprints|today.s paper|the times is committed to publishing|we.d like to hear what you think about this|follow the .{0,50}(opinion|section) on|correction:|an earlier version of this (article|story)|editor.?s note:? this (article|story)|clarification:|une version de cet article|publié dans l’édition imprimée|una versión de este artículo|eine version dieses artikels|erschienen in der printausgabe|un’altra versione di questo articolo)/i;
+  const REF_HEAD = /^(\d+(\.\d+)*\.?\s+)?(references?( and notes)?|bibliography|works cited|notes|footnotes|endnotes|citations|sources|literature cited|notes and references|références?|bibliographie|notes? et références?|referencias?|bibliografía|fuentes?|quellen|literatur|literaturverzeichnis|einzelnachweise|anmerkungen|bibliografia|fonti|referências?|fontes?|bronnen|literatuur|источники|примечания|литература|参考文献|出典|脚注|注釈|참고\s*문헌|출처|각주|参考资料|来源|注释)$/i;
+  const LINK_NOISE = /^(google scholar|pubmed|pubmed central|pmc free article|crossref|cas|ads|article|mathscinet|scopus|web of science|isi|full text|view article|pdf|abstract|free full text|ref list|medline|search google scholar|link|doi|europe pmc|semantic scholar|view in article|open in new tab|view all references|show all references|texte intégral|voir l’article|texto completo|ver artículo|volltext|artikel ansehen|testo completo|全文|本文|원문 보기)$/i;
 
   const BLOCK = new Set(['FIGCAPTION', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'DL', 'BLOCKQUOTE', 'PRE',
     'TABLE', 'HR', 'FIGURE', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'DETAILS', 'FIELDSET',
@@ -101,9 +101,36 @@ self.WikifyCore = (() => {
         if (!mm) return;
         const holder = doc.createElement('div');
         holder.innerHTML = mm;
-        if (holder.firstChild) n.replaceWith(holder.firstChild);
+        if (!holder.firstChild) return;
+        const tag = WikifyTeX.tag(u.tex);
+        if (tag && u.display) {
+          const wrap = doc.createElement('div');
+          wrap.setAttribute('data-wk-eq', '');
+          const no = doc.createElement('span');
+          no.setAttribute('data-wk-eqno', '');
+          no.textContent = `(${tag})`;
+          wrap.append(holder.firstChild, no);
+          n.replaceWith(wrap);
+        } else n.replaceWith(holder.firstChild);
       });
     }
+    // equation containers with a separate number element (Springer, Nature, JATS, arXiv/LaTeXML)
+    content.querySelectorAll('[class*="equation"], .disp-formula, .ltx_equation, .ltx_equationgroup').forEach((eq) => {
+      if (!inContent(eq) || eq.closest('[data-wk-eq]')) return;
+      const m = eq.querySelector('math');
+      if (!m || eq.querySelectorAll('math').length > 1) return;
+      const num = [...eq.querySelectorAll('[class*="number"], [class*="label"], .ltx_tag, .ltx_tag_equation')].find((x) => /^\(?\s*[A-Z]?[\d.]+[a-z]?\s*\)?$/.test(squash(x.textContent)) && !x.contains(m));
+      if (!num) return;
+      const t = squash(num.textContent).replace(/^\(?\s*|\s*\)?$/g, '');
+      const wrap = doc.createElement('div');
+      wrap.setAttribute('data-wk-eq', '');
+      const no = doc.createElement('span');
+      no.setAttribute('data-wk-eqno', '');
+      no.textContent = `(${t})`;
+      m.setAttribute('display', 'block');
+      wrap.append(m, no);
+      eq.replaceWith(wrap);
+    });
     content.querySelectorAll('.MathJax_Preview, .katex-html, mjx-assistive-mml').forEach((m) => {
       if (m.tagName === 'MJX-ASSISTIVE-MML') unwrap(m); else m.remove();
     });
@@ -259,7 +286,7 @@ self.WikifyCore = (() => {
     })();
 
     // ---------- sanitize attributes ----------
-    const ALLOWED = { A: ['href'], IMG: ['src', 'alt', 'data-wk-wide', 'data-wk-math'], TD: ['colspan', 'rowspan'], TH: ['colspan', 'rowspan'],
+    const ALLOWED = { A: ['href'], IMG: ['src', 'alt', 'data-wk-wide', 'data-wk-math'], P: ['data-wk-eq'], DIV: ['data-wk-eq'], SPAN: ['data-wk-eqno'], TD: ['colspan', 'rowspan'], TH: ['colspan', 'rowspan'],
       OL: ['start', 'reversed', 'type'], LI: ['value'] };
     content.querySelectorAll('*').forEach((n) => {
       if (n.namespaceURI === MATHML) {
@@ -270,6 +297,52 @@ self.WikifyCore = (() => {
       for (const a of [...n.attributes]) if (!keep.includes(a.name.toLowerCase())) n.removeAttribute(a.name);
     });
     content.querySelectorAll('img').forEach((img) => img.setAttribute('loading', 'lazy'));
+
+    // a list whose items are topic titles with their paragraphs spilled out between them
+    // (broken <ul><li><b>Title</b></li><p>…</p>…) -> subsections (before heading normalization!)
+    const titled = (li) => { const f = li.firstElementChild; return f && /^(STRONG|B)$/.test(f.tagName) && squash(f.textContent).length < 80 && squash(li.textContent).startsWith(squash(f.textContent)); };
+    content.querySelectorAll('ul, ol').forEach((list) => {
+      if (!list.isConnected) return;
+      const kids = [...list.children];
+      const spilled = kids.some((c) => /^(P|DIV|H\d)$/.test(c.tagName));
+      const sections = kids.filter((c) => c.tagName === 'LI' && titled(c) && c.querySelector('p')).length >= 2;
+      if (!spilled && !sections) return;
+      const before = [...content.querySelectorAll('h2, h3, h4')].filter((h) => h.compareDocumentPosition(list) & 4).pop();
+      const lvl = before ? `h${Math.min(4, +before.tagName[1] + 1)}` : 'h2';
+      kids.forEach((c) => {
+        if (c.tagName !== 'LI') return;
+        if (titled(c)) {
+          const h = doc.createElement(lvl);
+          h.textContent = squash(c.firstElementChild.textContent);
+          c.firstElementChild.remove();
+          const out = [h];
+          let loose = null;
+          [...c.childNodes].forEach((n) => {
+            if (n.nodeType === 1 && /^(P|DIV|UL|OL|TABLE|BLOCKQUOTE|FIGURE)$/.test(n.tagName)) { loose = null; out.push(n); }
+            else if (n.textContent.trim() || n.nodeType === 1) { if (!loose) { loose = doc.createElement('p'); out.push(loose); } loose.append(n); }
+          });
+          c.replaceWith(...out);
+        } else { const p = doc.createElement('p'); while (c.firstChild) p.append(c.firstChild); c.replaceWith(p); }
+      });
+      list.replaceWith(...list.childNodes);
+    });
+    // orphan list items left at the top level by an unwrapped list
+    content.querySelectorAll(':scope > li').forEach((c) => {
+      const heads = [...content.querySelectorAll('h2, h3, h4')].filter((h) => h.compareDocumentPosition(c) & 4);
+      const sib = heads.filter((h) => h.hasAttribute('data-wk-li')).pop(), before = heads.pop();
+      const hl = sib ? sib.tagName.toLowerCase() : before ? `h${Math.min(4, +before.tagName[1] + 1)}` : 'h2';
+      const t = squash(c.textContent);
+      const b = c.querySelector('strong, b');
+      let n;
+      if (t && t.length < 80 && b && squash(b.textContent) === t) { n = doc.createElement(hl); n.setAttribute('data-wk-li', ''); n.textContent = t; }
+      else if (titled(c)) {
+        n = doc.createElement(hl); n.setAttribute('data-wk-li', ''); n.textContent = squash(c.firstElementChild.textContent); c.firstElementChild.remove();
+        const rest = doc.createElement('p'); while (c.firstChild) rest.append(c.firstChild);
+        c.replaceWith(n, rest); return;
+      } else { n = doc.createElement('p'); while (c.firstChild) n.append(c.firstChild); }
+      c.replaceWith(n);
+    });
+    content.querySelectorAll('[data-wk-li]').forEach((h) => h.removeAttribute('data-wk-li'));
 
     // ---------- headings ----------
     [...content.querySelectorAll('h1,h2,h3,h4,h5,h6')].forEach((h) => {
@@ -296,8 +369,8 @@ self.WikifyCore = (() => {
     }
 
     // ---------- byline / dateline repeated at the top ----------
-    const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
-    const DATELINE = new RegExp(`^(?:(?:updated|published|posted|last updated|first published|last modified)\\s*:?\\s*)?(?:${MONTH}\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+${MONTH},?\\s+\\d{4}|\\d{4}-\\d{2}-\\d{2})`, 'i');
+    const MONTH = '(?:jan(?:vier|uari|uar)?|feb(?:rero|ruar|ruari)?|mar(?:s|zo|z|ch|ço)?|apr(?:il|ile)?|ma[iy]|mayo|maggio|maart|märz|jun[ieo]?|juin|jul[ieo]?|juillet|giugno|luglio|julho|aug(?:ust|usto|ustus)?|août|sep(?:t(?:ember|embre|iembre))?|settembre|oct(?:ober|obre|ubre)?|oktober|ottobre|outubro|nov(?:ember|embre|iembre)?|dec(?:ember|embre)?|décembre|diciembre|dezember|dicembre|dezembro|février|fevrier|gennaio|janeiro|fevereiro|avril|abril)[a-z]*\\.?';
+    const DATELINE = new RegExp(`^(?:(?:updated|published|posted|last updated|first published|last modified|publié le|mis à jour|actualizado|publicado|veröffentlicht|aktualisiert|aggiornato|pubblicato|gepubliceerd|bijgewerkt|опубликовано)\\s*:?\\s*)?(?:${MONTH}\\s+\\d{1,2},?\\s+\\d{4}|\\d{1,2}\\s+(?:de\\s+)?${MONTH},?\\s+(?:de\\s+)?\\d{4}|\\d{4}-\\d{2}-\\d{2}|\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{4}년\\s*\\d{1,2}월\\s*\\d{1,2}일)`, 'i');
     const bl = byline.toLowerCase();
     const firstNames = bl.split(/,|\band\b/).map(squash).filter((s) => s.length >= 4);
     [...content.children].slice(0, 8).forEach((b) => {
@@ -308,8 +381,8 @@ self.WikifyCore = (() => {
       // author bio card: "Jane Doe is a senior reporter at X ..."
       if (firstNames.some((n) => tl.startsWith(n)) && t.length < 400 &&
         /^[^.]{0,80}\bis (a|an|the)\b[^.]{0,80}\b(correspondent|reporter|writer|editor|columnist|journalist|contributor|producer|host|critic|author)\b/i.test(t)) return b.remove();
-      if (/^(by|words by|written by|story by)\s+\S/i.test(t) && t.length < 120 && !/[.!?]$/.test(t)) {
-        if (!byline) byline = t.replace(/^(by|words by|written by|story by)\s+/i, '');
+      if (/^(by|words by|written by|story by|écrit par|par|escrito por|por|geschrieben von|von|scritto da)\s+\S/i.test(t) && t.length < 120 && !/[.!?]$/.test(t)) {
+        if (!byline) byline = t.replace(/^(by|words by|written by|story by|écrit par|par|escrito por|por|geschrieben von|von|scritto da)\s+/i, '');
         return b.remove();
       }
       if (t.length <= 80 && DATELINE.test(t)) {
@@ -360,7 +433,7 @@ self.WikifyCore = (() => {
         const tw = doc.createTreeWalker(cap, 4 /* SHOW_TEXT */);
         for (let n = tw.nextNode(); n; n = tw.nextNode()) {
           if (!n.textContent.trim()) continue;
-          n.textContent = n.textContent.replace(/^\s*(image|photo|illustration)?\s*credit\s*(\.{2,}|…|:)\s*/i, 'Credit: ');
+          n.textContent = n.textContent.replace(/^\s*(?:(?:image|photo|illustration|crédito|bild|foto|fuente|fonte|quelle|写真|사진)\s+)?(?:crédit(?:\s+(?:photo|image))?|credit|crédito|quelle|fuente|fonte)\s*(?:\.{2,}|…|:)\s*/i, 'Credit: ');
           break;
         }
         inner.append(cap);
@@ -384,8 +457,11 @@ self.WikifyCore = (() => {
       img.className = 'mwe-math-fallback-image-display';
       if (w > 0) img.style.width = Math.min(w, 700) + 'px';
       img.alt = '';
-      if (img.parentElement && img.parentElement.tagName === 'P') img.parentElement.className = 'mwe-math-element';
+      if (img.parentElement && img.parentElement.tagName === 'P') img.parentElement.setAttribute('data-wk-eq', '');
     });
+    // numbered display equations: formula centred, number at the right margin
+    content.querySelectorAll('[data-wk-eq]').forEach((p) => { p.removeAttribute('data-wk-eq'); p.className = 'wk-eq'; });
+    content.querySelectorAll('span[data-wk-eqno]').forEach((sp) => { sp.removeAttribute('data-wk-eqno'); sp.className = 'wk-eqno'; });
     content.querySelectorAll('img').forEach((img) => {
       if (img.closest('.thumb') || img.classList.contains('mwe-math-fallback-image-display')) return;
       let target = img;
@@ -418,7 +494,7 @@ self.WikifyCore = (() => {
 
     // figcaptions that follow a thumbnail join it; orphans and credit lines go
     const NAME_OUTLET = /^[\p{Lu}][\p{L} .'’-]{2,40}\s[|/]\s[\p{L}0-9 .&'’-]{2,40}$/u;
-    const CREDIT = /(getty images|ap photo|\bafp\b|reuters|shutterstock|for npr|\/\s?getty|via getty|courtesy of|photo(graph)? by|illustration by|image:|photo:|credit:|\bimagn\b|alamy|\bepa\b|pool photo)/i;
+    const CREDIT = /(getty images|ap photo|\bafp\b|reuters|shutterstock|for npr|\/\s?getty|via getty|courtesy of|photo(graph)? by|illustration by|image:|photo:|credit:|crédit\s*:|foto:|bild:|quelle:|fuente:|fonte:|crédito:|写真:|撮影:|사진[:=]|출처:|\bimagn\b|alamy|\bepa\b|pool photo|\bdpa\b|\befe\b|\bansa\b|\bkyodo\b)/i;
     [...content.children].forEach((b) => {
       if (!inContent(b)) return;
       const t = squash(b.textContent);
@@ -442,9 +518,9 @@ self.WikifyCore = (() => {
     });
 
     // site furniture that reads like prose
-    const FURNITURE = /^(how would you rate this|was this (page|article|information) helpful|content source:?$|about this page$|(page last )?reviewed:? .{0,40}\d{4}$|sources and page info|follow this (preprint|article|author)|new results follow this|multiple requests from the same ip|\d+ pages?$|.{0,40} thank the following for their generous)/i;
+    const FURNITURE = /^(how would you rate this|was this (page|article|information) helpful|content source:?$|about this page$|(page last )?reviewed:? .{0,40}\d{4}$|sources and page info|follow this (preprint|article|author)|new results follow this|multiple requests from the same ip|\d+ pages?$|.{0,40} thank the following for their generous|cet article vous a-t-il été utile|ce contenu vous a-t-il été utile|war dieser artikel hilfreich|¿te resultó útil este artículo|questo articolo ti è stato utile|este artigo foi útil)/i;
     // boilerplate lines at any depth (journal widgets, newsletter pitches, audience tabs)
-    const BOILER = /^(read article|read more|read and download the article|request a detailed protocol|download (references|citation|pdf)|reprints and permissions|author notes|copyright|the copyright holder for this (pre)?print.*|the authors? (have|has) declared no competing interests?\.?|competing interests?:? the authors declare no .*|author to whom correspondence should be addressed\.?|correspondence to .{3,120}\.|commenting on this article is (now )?closed\.?|click to view this article collection in pdf format|join medium for free.*|remember me for faster sign in|unlock the editor.s digest for free|follow topics and authors from this story.*|(.{0,40} )?(our|this|the) (weekly|daily) .{0,40}(roundup|newsletter|briefing) makes it easier\.?|for everyone|for (health ?care|public health) (providers|professionals)|archive|(\d{4} \(\d+\)\s*){3,}|\d+ min read( \w{3,9} \d{1,2}, \d{4})?|working paper \d+|(issue|revision) date \w+ \d{4}|baseline (widely|newly) available.*|see full compatibility( learn more)?|read the full (story|article|report|post) here\.?|check out .{0,60}(live blog|coverage|live updates) here\b.*|(mon|tue|wed|thu|fri|sat|sun)[a-z]*,? \w{3,9}\.? \d{1,2},? \d{4} ?\d{1,2}:\d{2} ?(am|pm)( [a-z]{2,4})?|[\d,.]+k? views?( [\d,.]+k? downloads?)?( [\d,.]+k? citations?)?)$/i;
+    const BOILER = /^(read article|read more|read and download the article|request a detailed protocol|download (references|citation|pdf)|reprints and permissions|author notes|copyright|the copyright holder for this (pre)?print.*|the authors? (have|has) declared no competing interests?\.?|competing interests?:? the authors declare no .*|author to whom correspondence should be addressed\.?|correspondence to .{3,120}\.|commenting on this article is (now )?closed\.?|click to view this article collection in pdf format|join medium for free.*|remember me for faster sign in|unlock the editor.s digest for free|follow topics and authors from this story.*|(.{0,40} )?(our|this|the) (weekly|daily) .{0,40}(roundup|newsletter|briefing) makes it easier\.?|for everyone|for (health ?care|public health) (providers|professionals)|archive|(\d{4} \(\d+\)\s*){3,}|\d+ min read( \w{3,9} \d{1,2}, \d{4})?|working paper \d+|(issue|revision) date \w+ \d{4}|baseline (widely|newly) available.*|see full compatibility( learn more)?|read the full (story|article|report|post) here\.?|check out .{0,60}(live blog|coverage|live updates) here\b.*|(mon|tue|wed|thu|fri|sat|sun)[a-z]*,? \w{3,9}\.? \d{1,2},? \d{4} ?\d{1,2}:\d{2} ?(am|pm)( [a-z]{2,4})?|[\d,.]+k? views?( [\d,.]+k? downloads?)?( [\d,.]+k? citations?)?|lire l’article|télécharger (le pdf|les références|la citation)|aucun conflit d’intérêts?|les commentaires sont fermés|leer el artículo|descargar (pdf|referencias|cita)|los autores declaran no tener conflictos de interés|artikel lesen|pdf herunterladen|literatur herunterladen|keine interessenkonflikte|leggi l’articolo|scarica (il )?pdf|ler o artigo|baixar pdf|\d+ min(?:utes?)? de lecture|\d+ minutos? de lectura|\d+ minuten lesezeit|\d+ 分で読めます|\d+분 분량)$/i;
     content.querySelectorAll('p, div, li, ul, details, summary, span').forEach((b) => {
       if (!inContent(b) || b.closest('.thumb, table, .references, figure')) return;
       if (b.tagName === 'SPAN' && (!b.parentElement || squash(b.parentElement.textContent) !== squash(b.textContent))) return; // never mid-sentence
@@ -460,8 +536,9 @@ self.WikifyCore = (() => {
       if (!inContent(p)) return;
       const t = squash(p.textContent);
       if (/^\*?[Dd]ata (is|are) delayed\b|^[Ll]ast \| |^[A-Z][A-Z0-9.^=-]{0,9}(,| –| -| ·)\s*\d+[- ](day|week|month|year|d|m|y)s?$|^(1D|5D|1M|3M|6M|YTD|1Y|5Y|ALL)( (1D|5D|1M|3M|6M|YTD|1Y|5Y|ALL))+$/.test(t)) {
-        const pv = p.previousElementSibling;
         for (let k = 0, pv = p.previousElementSibling; k < 2 && pv && pv.tagName === 'P' && squash(pv.textContent).length < 60 && !/[.!?:”"]$/.test(squash(pv.textContent)); k++) { const nx = pv.previousElementSibling; pv.remove(); pv = nx; }
+        const nx = p.nextElementSibling;
+        if (nx && nx.tagName === 'P' && !nx.querySelector('img, math') && squash(nx.textContent).length < 60 && !/[.!?:”"]$/.test(squash(nx.textContent))) nx.remove();
         p.remove();
         return;
       }
@@ -610,52 +687,6 @@ self.WikifyCore = (() => {
     const today = new Date();
     const wordCount = words(content.textContent);
     const minutes = Math.max(1, Math.round(wordCount / 230));
-    // a list whose items are topic titles with their paragraphs spilled out between them
-    // (broken <ul><li><b>Title</b></li><p>…</p>…) -> subsections
-    const titled = (li) => { const f = li.firstElementChild; return f && /^(STRONG|B)$/.test(f.tagName) && squash(f.textContent).length < 80 && squash(li.textContent).startsWith(squash(f.textContent)); };
-    content.querySelectorAll('ul, ol').forEach((list) => {
-      if (!list.isConnected) return;
-      const kids = [...list.children];
-      const spilled = kids.some((c) => /^(P|DIV|H\d)$/.test(c.tagName));
-      const sections = kids.filter((c) => c.tagName === 'LI' && titled(c) && c.querySelector('p')).length >= 2;
-      if (!spilled && !sections) return;
-      // one level below the heading in force, or a top-level section if there is none
-      const before = [...content.querySelectorAll('h2, h3, h4')].filter((h) => h.compareDocumentPosition(list) & 4).pop();
-      const lvl = before ? `h${Math.min(4, +before.tagName[1] + 1)}` : 'h2';
-      kids.forEach((c) => {
-        if (c.tagName !== 'LI') return;
-        if (titled(c)) {
-          const h = doc.createElement(lvl);
-          h.textContent = squash(c.firstElementChild.textContent);
-          c.firstElementChild.remove();
-          const out = [h];
-          let loose = null;
-          [...c.childNodes].forEach((n) => {
-            if (n.nodeType === 1 && /^(P|DIV|UL|OL|TABLE|BLOCKQUOTE|FIGURE)$/.test(n.tagName)) { loose = null; out.push(n); }
-            else if (n.textContent.trim() || n.nodeType === 1) { if (!loose) { loose = doc.createElement('p'); out.push(loose); } loose.append(n); }
-          });
-          c.replaceWith(...out);
-        } else { const p = doc.createElement('p'); while (c.firstChild) p.append(c.firstChild); c.replaceWith(p); }
-      });
-      list.replaceWith(...list.childNodes);
-    });
-    // orphan list items left at the top level by an unwrapped list
-    content.querySelectorAll(':scope > li').forEach((c) => {
-      const heads = [...content.querySelectorAll('h2, h3, h4')].filter((h) => h.compareDocumentPosition(c) & 4);
-      const sib = heads.filter((h) => h.hasAttribute('data-wk-li')).pop(), before = heads.pop();
-      const hl = sib ? sib.tagName.toLowerCase() : before ? `h${Math.min(4, +before.tagName[1] + 1)}` : 'h2';
-      const t = squash(c.textContent);
-      const b = c.querySelector('strong, b');
-      let n;
-      if (t && t.length < 80 && b && squash(b.textContent) === t) { n = doc.createElement(hl); n.setAttribute('data-wk-li', ''); n.textContent = t; }
-      else if (titled(c)) {
-        n = doc.createElement(hl); n.setAttribute('data-wk-li', ''); n.textContent = squash(c.firstElementChild.textContent); c.firstElementChild.remove();
-        const rest = doc.createElement('p'); while (c.firstChild) rest.append(c.firstChild);
-        c.replaceWith(n, rest); return;
-      } else { n = doc.createElement('p'); while (c.firstChild) n.append(c.firstChild); }
-      c.replaceWith(n);
-    });
-    content.querySelectorAll('[data-wk-li]').forEach((h) => h.removeAttribute('data-wk-li'));
     // "Tobacco fact sheet"-style lone links between paragraphs -> a See also section
     const lone = [...content.querySelectorAll(':scope > p')].filter((p) => {
       const a = p.querySelector('a');

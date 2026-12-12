@@ -18,8 +18,8 @@ Chrome extension that turns the article you're reading, or a PDF you upload, int
 | Live-page hints | `extension/annotate.js` | Clones the page and records what only the rendered page knows: hidden elements, block tags drawn inline, font sizes and weights (for headings styled as bold text), and real image sizes. |
 | Extraction | `extension/extract.js` | Mozilla Readability plus metadata from Open Graph, JSON-LD and scholarly `citation_*` tags. |
 | Cleanup and render | `extension/core.js` | Removes page furniture by class/id (ads, share bars, newsletters, related links), by text (ad labels, promos, bylines, datelines, wire credits, print-edition footers), and by section ("Related", "Most popular", "Comments"). Then it rebuilds the page: headings, thumbnails with captions, citations, infobox, contents. |
-| PDFs | `extension/pdf-parse.mjs` | pdf.js text runs → lines → title, authors, abstract (lead), numbered headings, paragraphs, footnotes (Notes), references. Drops running headers and page numbers. Figures and tables come from the page's drawing operations (images and vector paths), merged across panels and grown over their axis labels. Each one is cropped from a page render and placed with its caption. Display equations are cropped the same way and set inline, centered. Inline math (runs in math fonts, with their scripts, fractions and roots) becomes MathML. |
-| Math | `extension/tex.js` | MathML is kept as is. For Wikipedia, MathJax and KaTeX that means the hidden accessibility copy. Raw TeX that a site never rendered (`$$…$$`, `\(…\)`) is converted to MathML: scripts, fractions, roots, accents, fonts, arrows and environments such as matrices, cases and align. Unknown commands render as their names, never as raw source. |
+| PDFs | `extension/pdf-parse.mjs` | pdf.js text runs → lines → title, authors, abstract (lead), numbered headings, paragraphs, footnotes (Notes), references. Drops running headers and page numbers. Figures and tables come from the page's drawing operations (images and vector paths), merged across panels and grown over their axis labels. Each one is cropped from a page render and placed with its caption. Text tables (ruled, or aligned in columns under a "Table n" or "Exhibit n" caption) are rebuilt as HTML tables. Display equations are rebuilt as numbered MathML from glyph positions and fraction rules, with a cropped image as the fallback. Inline math (runs in math fonts, with their scripts, fractions and roots) becomes MathML. Shaded or boxed sidebars become block quotes after the paragraph they interrupt. Pages with no text layer are read with on-device OCR (Tesseract, English). |
+| Math | `extension/tex.js` | MathML is kept as is. For Wikipedia, MathJax and KaTeX that means the hidden accessibility copy. Raw TeX that a site never rendered (`$$…$$`, `\(…\)`) is converted to MathML: scripts, fractions, roots, accents, fonts, arrows and environments such as matrices, cases and align. Unknown commands render as their names, never as raw source. `\tag{n}` becomes an equation number; `\boxed` and `\cancel` are drawn. |
 | UI | `launcher.js`, `popup.*`, `viewer.*`, `ui.css` | Toolbar menu (an on-page glass panel, Formerly's component; `popup.html` is the fallback where pages can't be scripted) and the PDF viewer. |
 
 ## Tests
@@ -31,6 +31,7 @@ node test/run.js nyt-opinion     # detailed report for one site
 node test/run.js --suspects      # short blocks that may be leftover furniture
 node test/run.js --html bbc      # writes test/out/bbc.html
 npm run test:pdf                 # PDFs in test/pdfs
+npm run test:ci                  # self-contained checks, also run by GitHub Actions
 node test/contact-sheet.mjs test/out/resnet.html sheet.png   # every figure crop on one image
 ```
 
@@ -39,27 +40,25 @@ Test inputs are not in the repo because they are full copies of third-party arti
 - Web fixtures: run `test/capture-all.sh`. It captures each site in `test/sites.json` with Ardia after `annotate.js` has run in the live tab, and writes `test/fixtures/`.
 - PDFs: download the files listed in `test/pdfs/SOURCES.md`.
 
+`npm run test:ci` needs none of these. It builds its own small HTML pages and PDFs (a table, a sidebar, a scanned page for OCR) and checks math, multi-language cleanup and the OCR bundle. GitHub Actions runs it on every push.
+
 ## Known gaps
 
 PDFs:
-- Display equations are cropped images, so their text can't be selected or searched. The inline-math builder could be extended to handle multi-line equations.
-- Equation numbers such as "(1)" are dropped, in PDFs and on Springer pages.
-- Tables are cropped images. Text-only tables, like the exhibits in `test/pdfs/case1.pdf`, could be rebuilt as HTML tables.
-- Symbols from fonts without a Unicode map can come out as the wrong letter. In `plos.pdf`, the variance symbol reads as "s".
-- Boxed sidebars, such as the boxes in `fed-report.pdf`, sometimes interleave with body text.
+- Tables with merged or multi-level header cells, such as ResNet's Table 1, stay as cropped images. In rebuilt tables, a header that wraps onto two lines can split into two header rows, and a wrapped body cell can spill into an extra row (Exhibit 5 in `case1.pdf`).
+- Display equations whose glyphs have no reliable Unicode fall back to a cropped image.
+- Sidebars are found only when the PDF draws a shaded or outlined box. Unboxed side notes still interleave with body text.
+- OCR reads English only and takes a few seconds per page. Scanned pages yield text and headings, not tables, figures or math.
 
 Web:
-- Chart titles that read like sentences, such as CNBC's "Yen moves so far this year", are kept.
-- Heading levels follow the source. On WHO, "HIV" sits at the same level as its parent topic.
-- `\boxed` and `\cancel` show their contents, but Chrome draws no box or strike line. `\tag` numbers are dropped.
-- Boilerplate and caption patterns are English only.
+- Chart titles are removed only inside known chart widgets (CNBC-style classes). A chart title in plain markup reads as a sentence and is kept.
+- Boilerplate patterns cover English, French, Spanish, German, Italian, Portuguese, Dutch, Russian, Japanese, Korean and Chinese, and only their common phrasings.
 
 Tests:
-- Fixtures are local only, so there is no CI. A small set of openly licensed fixtures would make CI possible.
+- The OCR bundle is tested in Node and in a plain Chrome page, not inside the loaded extension.
 
 ## Limits
 
 - Paywalled or scroll-loaded pages convert only what the page has loaded.
-- Scanned PDFs have no text layer, so there is nothing to read. Supporting them would need OCR.
 - PDF inline math is rebuilt from font and position. It works for TeX and math-font papers; math set in a plain text font with no scripts stays as text.
 - `chrome://` pages and the Web Store can't be scripted.

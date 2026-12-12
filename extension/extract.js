@@ -75,7 +75,7 @@ self.WikifyExtract = function WikifyExtract(doc, pageUrl) {
   if (/^10\.\d{4,9}\//.test(doi)) input.rows.push(['DOI', { text: doi, href: 'https://doi.org/' + doi }]);
 
   // Paywall / sign-in wall still on screen (annotate.js already dropped hidden nodes)
-  const WALL = /(continue reading (your|this) (article|story) with|subscribe (now )?to (continue|keep) reading|to (continue|keep) reading,? (please )?(subscribe|log ?in|sign ?in|create|register)|(this|the rest of this) (article|story|content) is (only )?(available|for|reserved for|exclusive to) (to )?(subscribers|members|paying|premium)|create a (free )?account to (continue|keep) reading|you('ve| have) (reached|hit) (your|the) (free )?(article |monthly )?limit|you('ve| have) (read|used) (all )?(of )?your free (articles|stories)|subscribe (now )?to (read|unlock)|unlock (this|the full) (article|story)|become a (member|subscriber) to (read|continue)|sign in to (read|continue reading))/i;
+  const WALL = /(continue reading (your|this) (article|story) with|subscribe (now )?to (continue|keep) reading|to (continue|keep) reading,? (please )?(subscribe|log ?in|sign ?in|create|register)|(this|the rest of this) (article|story|content) is (only )?(available|for|reserved for|exclusive to) (to )?(subscribers|members|paying|premium)|create a (free )?account to (continue|keep) reading|you('ve| have) (reached|hit) (your|the) (free )?(article |monthly )?limit|you('ve| have) (read|used) (all )?(of )?your free (articles|stories)|subscribe (now )?to (read|unlock)|unlock (this|the full) (article|story)|become a (member|subscriber) to (read|continue)|sign in to (read|continue reading)|cet article est réservé aux abonnés|pour lire la suite.{0,40}abonnez|contenido exclusivo para suscriptores|para seguir leyendo.{0,40}suscríb|dieser artikel ist nur für abonnenten|um weiterzulesen.{0,40}abonn|questo articolo è riservato agli abbonati|記事の続きを読むには|기사 전문을 보려면)/i;
   let wall = false;
   for (const n of doc.body ? doc.body.querySelectorAll('p, div, span, h2, h3, h4, section, aside, a, button') : []) {
     if (n.childElementCount > 6) continue;
@@ -103,18 +103,48 @@ self.WikifyExtract = function WikifyExtract(doc, pageUrl) {
     if (block) m.setAttribute('display', 'block');
     if (host !== m) host.replaceWith(m);
   });
+  // LaTeXML (arXiv HTML) lays display equations out as tables, which Readability may
+  // score as layout junk: turn each row into a paragraph holding the math and its number.
+  doc.querySelectorAll('table.ltx_equation, table.ltx_equationgroup, table.ltx_eqn_table').forEach((t) => {
+    const rows = [...t.querySelectorAll('tr')].filter((r) => r.querySelector('math'));
+    if (!rows.length) return;
+    const frag = doc.createDocumentFragment();
+    for (const r of rows) {
+      const p = doc.createElement('p');
+      p.className = 'ltx_equation';
+      const tag = r.querySelector('.ltx_tag_equation, .ltx_tag');
+      const no = tag ? squash(tag.textContent) : '';
+      r.querySelectorAll('math').forEach((m) => { m.setAttribute('display', 'block'); p.append(m); });
+      if (no) { const s = doc.createElement('span'); s.className = 'ltx_tag ltx_tag_equation'; s.textContent = no; p.append(s); }
+      frag.append(p);
+    }
+    t.replaceWith(frag);
+  });
   // MathJax 2 keeps the TeX in <script type="math/tex">: keep it as text unless MathML was rendered
   doc.querySelectorAll('script[type^="math/tex"]').forEach((sc) => {
     const prev = sc.previousElementSibling;
     if (prev && prev.querySelector && prev.querySelector('math')) { sc.replaceWith(); return; }
     if (prev && prev.matches && prev.matches('.MathJax, .MathJax_Display, .MathJax_SVG, .MathJax_CHTML, .MathJax_Preview, mjx-container')) prev.replaceWith();
     const block = /mode=display/.test(sc.getAttribute('type'));
-    const span = doc.createElement(block ? 'div' : 'span');
+    const span = doc.createElement(block ? 'p' : 'span');
     span.className = 'wk-tex';
     span.textContent = block ? `$$${sc.textContent}$$` : `\\(${sc.textContent}\\)`;
     sc.replaceWith(span);
   });
   doc.querySelectorAll('img[class*="mwe-math-fallback"]').forEach((img) => { if (!img.closest('math')) img.remove(); });
+  // Interactive JS chart widgets and their captions (the SVG/canvas chart itself is stripped,
+  // leaving a bare widget caption like "Yen moves so far this year" without its class).
+  doc.querySelectorAll('[class*="InteractiveChart-"], [class*="stock-chart"], [class*="quote-widget"], [class*="chart-caption" i], [class*="chartTitle" i]').forEach((n) => {
+    if (n.closest('figure') || n.querySelector('table')) return;
+    if ([...n.querySelectorAll('p')].some((p) => squash(p.textContent).length >= 160)) return;
+    if (squash(n.textContent).length < 400) n.remove();
+  });
+  // Inline stock-ticker links ("the Amplify ETF (HACK)") and their watchlist buttons: the
+  // ticker links push a paragraph's link density past Readability's cutoff, so keep them as text.
+  doc.querySelectorAll('[class*="QuoteInBody-inlineButton"], [class*="AddToWatchlist"]').forEach((n) => n.remove());
+  doc.querySelectorAll('a[href*="/quotes/"]').forEach((a) => {
+    if (squash(a.textContent).length <= 40 && !a.querySelector('img')) a.replaceWith(...a.childNodes);
+  });
   doc.querySelectorAll('a.anchor, a.heading-anchor, a.anchor-link, a.headerlink, a.hash-link').forEach((a) => {
     const t = squash(a.textContent);
     if (t.length <= 2 || /^(edit|link|permalink|anchor)$/i.test(t)) a.remove();

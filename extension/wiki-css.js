@@ -193,6 +193,7 @@ a.external::after {
 
 .table-wrap { overflow-x: auto; margin: 1em 0; clear: right; }
 .wikitable { border-collapse: collapse; background: var(--box-bg); border: 1px solid var(--border); }
+.wikitable caption { text-align: left; font-size: 92%; line-height: 1.45; margin-bottom: .35em; color: var(--text); }
 .wikitable th, .wikitable td { border: 1px solid var(--border); padding: .2em .5em; vertical-align: top; }
 .wikitable th { background: var(--th); text-align: center; font-weight: 700; }
 
@@ -218,6 +219,14 @@ a.external::after {
 .thumbinner img { display: block; width: 100%; height: auto; border: 1px solid var(--border); background: var(--bg); }
 .thumbcaption { padding: 3px; line-height: 1.4; text-align: left; }
 .mwe-math-element { text-align: center; margin: .5em 0 .8em; overflow-x: auto; }
+.wk-eq { position: relative; display: flex; align-items: center; justify-content: center; margin: .6em 0 .8em; padding: 0 3.2em; overflow-x: auto; }
+.wk-eq > math[display="block"] { margin: 0; }
+.wk-eqno { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+menclose[notation~="box"] { border: 1px solid currentColor; padding: .1em .25em; }
+menclose[notation~="updiagonalstrike"] { background: linear-gradient(to top right, transparent calc(50% - .6px), currentColor calc(50% - .6px), currentColor calc(50% + .6px), transparent calc(50% + .6px)); }
+menclose[notation~="downdiagonalstrike"] { background: linear-gradient(to bottom right, transparent calc(50% - .6px), currentColor calc(50% - .6px), currentColor calc(50% + .6px), transparent calc(50% + .6px)); }
+menclose[notation~="updiagonalstrike"][notation~="downdiagonalstrike"] { background: linear-gradient(to top right, transparent calc(50% - .6px), currentColor calc(50% - .6px), currentColor calc(50% + .6px), transparent calc(50% + .6px)), linear-gradient(to bottom right, transparent calc(50% - .6px), currentColor calc(50% - .6px), currentColor calc(50% + .6px), transparent calc(50% + .6px)); }
+menclose[notation~="horizontalstrike"] { background: linear-gradient(transparent calc(50% - .6px), currentColor calc(50% - .6px), currentColor calc(50% + .6px), transparent calc(50% + .6px)); }
 math { font-family: "Latin Modern Math", "STIX Two Math", "Cambria Math", math; font-size: 1.05em; }
 math[display="block"] { display: block math; margin: .6em 0 .6em 1.6em; overflow-x: auto; overflow-y: hidden; padding: .1em 0; }
 .mwe-math-fallback-image-display { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; mix-blend-mode: multiply; }

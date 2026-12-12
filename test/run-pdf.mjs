@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { pdfToInput } from '../extension/pdf-parse.mjs';
 import { createCanvas } from '@napi-rs/canvas';
+import { createWorker } from 'tesseract.js';
 
 const require = createRequire(import.meta.url);
 const { JSDOM, VirtualConsole } = require('jsdom');
@@ -25,7 +26,20 @@ for (const f of files) {
   const t0 = Date.now();
   let input;
   try {
-    input = await pdfToInput(pdfjs, new Uint8Array(fs.readFileSync(path.join(dir, f))), { fileName: f, makeCanvas: (w, h) => createCanvas(w, h), standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/' });
+    let worker = null;
+    const ocr = async (canvas) => {
+      if (!worker) worker = await createWorker('eng', 1, { langPath: path.resolve('node_modules/@tesseract.js-data/eng/4.0.0_best_int'), cacheMethod: 'none' });
+      const { data } = await worker.recognize(canvas.toBuffer('image/png'), {}, { blocks: true });
+      const out = [];
+      for (const blk of data.blocks || []) for (const par of blk.paragraphs || []) for (const ln of par.lines || []) {
+        const text = String(ln.text || '').replace(/\s+/g, ' ').trim();
+        if (text && ln.bbox) out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1 });
+      }
+      return out;
+    };
+    try {
+      input = await pdfToInput(pdfjs, new Uint8Array(fs.readFileSync(path.join(dir, f))), { fileName: f, makeCanvas: (w, h) => createCanvas(w, h), standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/', ocr });
+    } finally { if (worker) await worker.terminate(); }
   } catch (e) { console.log(`✗ ${f}: ${e.message}`); continue; }
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   const w = dom.window;
@@ -42,8 +56,8 @@ for (const f of files) {
   console.log('heads :', [...content.querySelectorAll('h2,h3,h4')].map((h) => h.tagName.toLowerCase().slice(1) + ':' + cut(squash(h.textContent), 40)).join(' / '));
   console.log('first :');
   blocks.slice(0, 5).forEach((b) => console.log('   ' + b.tagName.toLowerCase() + ': ' + cut(squash(b.textContent), 160)));
-  const figs = content.querySelectorAll('.thumb'), eqs = content.querySelectorAll('.mwe-math-element');
-  console.log('figs  :', figs.length, ' uncaptioned:', [...figs].filter((t) => !squash((t.querySelector('.thumbcaption') || {}).textContent)).length, ' equations:', eqs.length);
+  const figs = content.querySelectorAll('.thumb'), eqs = content.querySelectorAll('.wk-eq');
+  console.log('figs  :', figs.length, ' uncaptioned:', [...figs].filter((t) => !squash((t.querySelector('.thumbcaption') || {}).textContent)).length, ' equations:', eqs.length, '(MathML', [...eqs].filter((e) => e.querySelector('math')).length + ', numbered', [...eqs].filter((e) => e.querySelector('.wk-eqno')).length + ')');
   const shorts = blocks.filter((b) => b.tagName === 'P' && squash(b.textContent).length < 60);
   console.log(`short paragraphs (${shorts.length}):`, shorts.slice(0, 12).map((b) => JSON.stringify(cut(squash(b.textContent), 40))).join(' '));
   if (wantHtml) {

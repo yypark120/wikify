@@ -48,6 +48,37 @@ function showUpload() {
 
 async function render(bytes, { fileName, sourceHref }) {
   status('Reading PDF…', { pct: 0, sub: fileName });
+  let ocrWorker = null;
+  const ocr = async (canvas, p, n) => {
+    status('Running local OCR…', { pct: (p - 1) / n, sub: `${fileName} · page ${p} of ${n} (on-device)` });
+    if (!ocrWorker) {
+      const mod = await import('./vendor/tesseract/tesseract.esm.min.js');
+      const createWorker = mod.createWorker || (mod.default && mod.default.createWorker);
+      ocrWorker = await createWorker('eng', 1, {
+        workerBlobURL: false,
+        workerPath: chrome.runtime.getURL('vendor/tesseract/worker.min.js'),
+        corePath: chrome.runtime.getURL('vendor/tesseract/tesseract-core-lstm.wasm.js'),
+        langPath: chrome.runtime.getURL('vendor/tesseract'),
+        cacheMethod: 'none',
+      });
+    }
+    const { data } = await ocrWorker.recognize(canvas, {}, { blocks: true });
+    status('Running local OCR…', { pct: p / n, sub: `${fileName} · page ${p} of ${n} (on-device)` });
+    const out = [];
+    for (const blk of data.blocks || []) {
+      for (const par of blk.paragraphs || []) {
+        for (const ln of par.lines || []) {
+          const text = String(ln.text || '').replace(/\s+/g, ' ').trim();
+          if (!text || !ln.bbox) continue;
+          const ws = ln.words || [];
+          const bold = ws.length > 0 && ws.filter((w) => w.is_bold).length >= ws.length * 0.6;
+          const italic = ws.length > 0 && ws.filter((w) => w.is_italic).length >= ws.length * 0.6;
+          out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1, bold, italic });
+        }
+      }
+    }
+    return out;
+  };
   let input;
   try {
     input = await pdfToInput(pdfjs, bytes, {
@@ -55,12 +86,15 @@ async function render(bytes, { fileName, sourceHref }) {
       makeCanvas: (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }),
       fileName,
       sourceHref,
+      ocr,
       onProgress: (p, n) => status('Reading PDF…', { pct: p / n, sub: `${fileName} · page ${p} of ${n}` }),
     });
   } catch (e) {
     const pw = /password/i.test(String(e && e.name)) || /password/i.test(String(e && e.message));
     status(pw ? 'This PDF is password protected.' : 'Couldn\'t read this PDF.', { bad: true, sub: pw ? 'Remove the password and try again.' : String((e && e.message) || e) });
     return;
+  } finally {
+    if (ocrWorker) await ocrWorker.terminate().catch(() => {});
   }
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;inset:0';

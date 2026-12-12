@@ -143,6 +143,8 @@
         if (c === '{') { const xs = list('}'); pos++; return row(xs); }
         if (/\p{L}/u.test(c)) return mi(c);
         if (c === "'") return mo('′');
+        if (c === '-') return mo('−');
+        if (c === '*') return mo('∗');
         if (c === '~') return '<mspace width="0.25em"/>';
         if (c === '}' || c === '&') { if (lenient) return ''; fail(); }
         return mo(c, /[([]/.test(c) || /[)\]]/.test(c) ? ' stretchy="false"' : '');
@@ -301,5 +303,8 @@
     return null;
   }
 
-  globalThis.WikifyTeX = { convert: (t, d) => convert(t, d, false), unwrap };
+  // \tag{3} -> "3" (the converter itself drops the command)
+  const tag = (tex) => { const m = /\\tag\*?\s*\{([^{}]*)\}/.exec(String(tex || '')); return m ? m[1].trim() : null; };
+
+  globalThis.WikifyTeX = { convert: (t, d) => convert(t, d, false), unwrap, tag };
 })();
