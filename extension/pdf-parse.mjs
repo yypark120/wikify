@@ -1882,6 +1882,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     for (const l of ls) {
       const h = l.html;
       if (!out) out = h;
+      else if (/\p{L}-$/u.test(lastText) && /^\p{Ll}+-\p{L}/u.test(l.text)) out += h; // "English-" + "to-German": a compound, keep the hyphen
       else if (/\p{Ll}-$/u.test(lastText) && /^\p{Ll}/u.test(l.text)) out = out.replace(/-$/, '') + h;
       else out += ' ' + h;
       lastText = l.text;
