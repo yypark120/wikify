@@ -1228,6 +1228,23 @@ function joinSplitWords(html, vocab, learned) {
   });
 }
 
+// LaTeX PDFs often draw "ü" as "u" plus a spacing "¨" (sometimes a separate item). Fold them into one letter.
+const SPACING_ACCENT = { '\u00A8': '\u0308', '\u00B4': '\u0301', '\u02C6': '\u0302', '\u02DC': '\u0303', '\u02DA': '\u030A', '\u00B8': '\u0327', '\u02C7': '\u030C' };
+function joinSpacingAccents(items) {
+  const re = /([A-Za-z\u0131])([\u00A8\u00B4\u02C6\u02DC\u02DA\u00B8\u02C7])/g;
+  items.forEach((it, i) => {
+    if (typeof it.str !== 'string') return;
+    if (re.test(it.str)) it.str = it.str.replace(re, (_, c, a) => (c === '\u0131' ? 'i' : c) + SPACING_ACCENT[a]).normalize('NFC');
+    re.lastIndex = 0;
+    const prev = items[i - 1];
+    const lead = /^([\u00A8\u00B4\u02C6\u02DC\u02DA\u02C7]) ?/.exec(it.str);
+    if (lead && prev && /[A-Za-z]$/.test(prev.str || '')) {
+      prev.str = (prev.str + SPACING_ACCENT[lead[1]]).normalize('NFC');
+      it.str = it.str.slice(lead[0].length);
+    }
+  });
+}
+
 export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', onProgress, makeCanvas, standardFontDataUrl, ocr } = {}) {
   const pdf = await pdfjs.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, standardFontDataUrl }).promise;
   const meta = await pdf.getMetadata().catch(() => ({}));
@@ -1244,6 +1261,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
     fixMappedCapitals(tc.items);
+    joinSpacingAccents(tc.items);
     const fonts = {};
     let opList = null;
     if (p <= 60 || makeCanvas) {
@@ -1608,7 +1626,8 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       .replace(/[*†‡§¶∗♯♮⋆]+/g, '').replace(/(\w)\d+(,\d+)*/g, '$1').replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/\s+and\s*$/i, '');
     front.forEach((l) => { l.drop = true; });
   }
-  const infoAuthor = squash(info.Author);
+  // Some producers leave XML character references in Info strings, sometimes mangled to '#_#x00FC;'.
+  const infoAuthor = squash(String(info.Author || '').replace(/(?:&|#_)#x([0-9a-f]{2,6});/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))));
   if (infoAuthor && infoAuthor.length > 3 && /\s/.test(infoAuthor) && !/^(user|admin|administrator|owner|author|unknown)$/i.test(infoAuthor) && !/\.(docx?|tex)$/i.test(infoAuthor)) byline = infoAuthor;
   if (byline.length > 200) byline = byline.slice(0, 197).replace(/,[^,]*$/, '') + ' et al.';
 
@@ -1891,6 +1910,11 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   const eqNo = (f) => (f.eqno ? `<span data-wk-eqno="">${esc(f.eqno)}</span>` : '');
   const eqHtml = (f) => (f.mathml ? `<p data-wk-eq="">${f.mathml}${eqNo(f)}</p>` : `<p data-wk-eq=""><img src="${f.src}" alt="" data-wk-math="${f.cssW}">${eqNo(f)}</p>`);
   const flushFigs = () => { for (const f of pendingFigs) if (f.src || f.mathml) html += f.eq ? eqHtml(f) : figHtml(f, ''); pendingFigs = []; };
+  // The same unnumbered heading text three or more times is a figure label or running header, not a section.
+  const headText = (b) => squash(b.lines.map((l) => l.text).join(' ')).toLowerCase();
+  const headCount = new Map();
+  for (const b of blocks) if (b.type === 'h') headCount.set(headText(b), (headCount.get(headText(b)) || 0) + 1);
+  for (const b of blocks) if (b.type === 'h' && headCount.get(headText(b)) >= 3 && !/^\d/.test(headText(b))) b.type = 'p';
   for (const b of blocks) {
     if (b.type === 'fig') { flushFigs(); closeRefs(); pendingFigs = b.figs.slice(); continue; }
     if (b.type === 'src') {
