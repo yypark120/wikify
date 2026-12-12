@@ -455,7 +455,8 @@ function findFigures(boxes, lines, pw, ph) {
       if (l.capLine && cap.y - l.y < l.size * 3 && !got.length) { lastY = l.y; continue; } // wrapped caption title
       if (CAPTION.test(l.text) || SOURCE.test(l.text)) break;
       if (figs.some((f) => overlaps(lineBox(l), f, 2, l.size))) break; // ran into a drawn figure
-      if (lastY - l.y > Math.max(l.size, bodySize) * (got.length ? 3.2 : 5.5)) break; // more room between caption and header row
+      const rowTop = Math.max(l.top ?? l.y, ...below.filter((o) => o.top && Math.abs(o.y - l.y) < 2).map((o) => o.top));
+      if (lastY - rowTop > Math.max(l.size, bodySize) * (got.length ? 3.2 : 5.5)) break; // more room between caption and header row (upright headers rise from their row)
       if (l.text.length > 90 && /\p{Ll}{2,}[.!?]["”’)]?$/u.test(l.text) && (l.x1 - l.x0) > longW * 0.8) break;
       got.push(l);
       lastY = l.y;
@@ -1076,6 +1077,121 @@ function fixMappedCapitals(items) {
   }
 }
 
+// A row of column headers set upright (reading bottom to top), as spreadsheets print narrow
+// columns: each column's runs, read upwards, become one header cell on a line at the row's foot.
+function uprightHeaders(items, page, vp) {
+  if (items.length < 3) return [];
+  const cols = [];
+  for (const it of items.slice().sort((a, b) => a.x - b.x || a.y - b.y)) {
+    let c = cols.find((k) => Math.abs(k.x - it.x) < 1);
+    if (!c) { c = { x: it.x, size: it.size, runs: [] }; cols.push(c); }
+    c.runs.push(it);
+  }
+  // runs of one column read upwards; a gap between runs is a space
+  cols.forEach((c) => {
+    c.runs.sort((a, b) => a.y - b.y);
+    c.y0 = c.runs[0].y;
+    c.top = Math.max(...c.runs.map((r) => r.y + r.w));
+    c.text = c.runs.reduce((t, r, i) => (i && r.y - (c.runs[i - 1].y + c.runs[i - 1].w) > r.size * 0.18 ? t + ' ' : t) + r.str, '').replace(/\s+/g, ' ').trim();
+  });
+  // headers of one row start on a common baseline; neighbouring lines of one header (wrapped) merge
+  const byBase = new Map();
+  cols.forEach((c) => { const k = Math.round(c.y0 / 3); byBase.set(k, [...(byBase.get(k) || []), c]); });
+  const out = [];
+  for (const grp of byBase.values()) {
+    if (grp.length < 3) continue;
+    grp.sort((a, b) => a.x - b.x);
+    const cells = [];
+    for (const c of grp) {
+      const last = cells[cells.length - 1];
+      if (last && c.x - last.x1 < c.size * 1.6) { // the next line of a wrapped header
+        last.text += (/-$/.test(last.text) ? '' : ' ') + c.text; last.x1 = c.x; last.top = Math.max(last.top, c.top);
+      } else cells.push({ x0: c.x - c.size, x1: c.x, text: c.text, size: c.size, y: c.y0, top: c.top });
+    }
+    if (cells.some((c) => c.text.length > 40)) continue;
+    for (const cell of cells) {
+      const text = cell.text.replace(/\s*-\s*/g, '-');
+      out.push({ page, pw: vp.width, ph: vp.height, x0: cell.x0, x1: cell.x1, y: cell.y, top: cell.top, size: cell.size, text, upright: true,
+        parts: [{ str: text, size: cell.size, bold: false, italic: false, sup: false, x: cell.x0, w: cell.x1 - cell.x0, y: cell.y, font: '' }] });
+    }
+  }
+  return out;
+}
+
+// "Exhibit 4" set apart from its title on the same baseline ("Exhibit 4     Sponsored Search ...")
+function joinCaptionTitles(lines) {
+  // "EXHIBIT 2 (CONTINUED)" atop each page of a long exhibit is a running header
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^(exhibit|table|figure|appendix)\s+[A-Z]?\d*[A-Z]?\s*[(\[]?\s*(continued|cont(?:'d|\.)?)\s*[)\]]?$/i.test(squash(lines[i].text))) lines.splice(i, 1);
+  }
+  // an ALL-CAPS caption centred over two lines
+  for (const l of lines) {
+    if (!/^(exhibit|table|figure)\s+\S+?\s*[:.]/i.test(squash(l.text)) || /\p{Ll}/u.test(l.text)) continue;
+    const mid = (l.x0 + l.x1) / 2;
+    const n = lines.find((o) => o !== l && o.y < l.y && l.y - o.y < l.size * 1.8 && Math.abs(o.size - l.size) < 0.5 &&
+      !/\p{Ll}/u.test(o.text) && /\p{Lu}{3}/u.test(o.text) && o.text.length < 90 && Math.abs((o.x0 + o.x1) / 2 - mid) < l.pw * 0.06);
+    if (!n) continue;
+    l.parts.push({ str: ' ', size: l.size, bold: false, italic: false, sup: false }, ...n.parts);
+    l.text = squash(l.text) + ' ' + n.text;
+    lines.splice(lines.indexOf(n), 1);
+  }
+  for (const l of lines) {
+    if (!/^(exhibit|table|figure|fig\.|chart)\s+([A-Z]|[A-Z]?\d+(\.\d+)?[a-z]?)$/i.test(squash(l.text))) continue;
+    const t = lines.find((o) => o !== l && Math.abs(o.y - l.y) < l.size * 0.3 && o.x0 > l.x1 && o.x0 - l.x1 < 160 && /^[\p{Lu}\d“"$(]/u.test(o.text));
+    if (!t) continue;
+    l.parts.push({ str: ' ', size: l.size, bold: false, italic: false, sup: false }, ...t.parts);
+    l.text = squash(l.text) + ' ' + t.text;
+    l.x1 = t.x1;
+    lines.splice(lines.indexOf(t), 1);
+  }
+}
+
+// ALL-CAPS headings and titles in Wikipedia's sentence case. Each word takes the casing the
+// document's own text gives it ("LINKEDIN" -> "LinkedIn", "ZOOM" -> "Zoom", "ROI" stays),
+// otherwise lower case; the first letter is capitalised.
+function caseMap(lines) {
+  const m = new Map();
+  m.phrases = new Map(); // "zoom video communications" -> "Zoom Video Communications" (names of 2-4 capitalised words)
+  for (const l of lines) {
+    if (!/\p{Ll}/u.test(l.text)) continue; // a shouted line says nothing about casing
+    for (const ph of l.text.match(/\p{Lu}[\p{L}'’]*(?:\s+\p{Lu}[\p{L}'’]*){1,3}/gu) || []) m.phrases.set(ph.toLowerCase(), ph);
+    for (const w of l.text.match(/\p{L}[\p{L}'’]*/gu) || []) {
+      const k = w.toLowerCase();
+      const f = m.get(k) || new Map();
+      f.set(w, (f.get(w) || 0) + 1);
+      m.set(k, f);
+    }
+  }
+  return m;
+}
+function unshout(text, cases) {
+  if (/\p{Ll}/u.test(text) || !/\p{Lu}{2}/u.test(text)) return text;
+  // names the text spells in capitals ("Zoom Video Communications") first, longest first
+  const keep = [];
+  let t0 = text;
+  if (cases.phrases) {
+    const ws = text.match(/\p{L}[\p{L}'’]*/gu) || [];
+    for (let n = 4; n >= 2; n--) {
+      for (let i = 0; i + n <= ws.length; i++) {
+        const key = ws.slice(i, i + n).join(' ').toLowerCase();
+        const form = cases.phrases.get(key);
+        if (!form || /^(the|a|an|this|our|we|it|in|on|at|of)\b/i.test(form)) continue;
+        const re = new RegExp(ws.slice(i, i + n).map((w) => w.replace(/[’']/g, "['’]")).join('\\s+'), 'u');
+        t0 = t0.replace(re, () => { keep.push(form); return `\u0000${keep.length - 1}\u0000`; });
+      }
+    }
+  }
+  text = t0;
+  const out = text.replace(/\p{L}[\p{L}'’]*/gu, (w) => {
+    const forms = cases.get(w.toLowerCase());
+    if (!forms) return w.length <= 3 && !/^(THE|AND|FOR|OF|ON|IN|TO|A|AN|AT|BY|OR|ITS|OUR|NEW|GO|GET|YOU|ALL|BUT|NOT|ONE|TWO|HOW|WHY|WHO|WAS|ARE|HAS|HAD|HIS|HER|NOW|OUT|OFF|UP|SO|IS|IT|BE|AS|IF|NO|DO|WE|MY|ME|BIG|TOP|END|KEY|WAY|DAY|AGE|ERA|LET|USE)$/.test(w) ? w : w.toLowerCase();
+    let total = 0, best = null, lower = 0;
+    for (const [f, n] of forms) { total += n; if (f === f.toLowerCase()) lower += n; else if (!best || n > forms.get(best)) best = f; }
+    return lower >= total * 0.3 || !best ? w.toLowerCase() : best;
+  });
+  return out.replace(/^(\P{L}*)(\p{Ll})/u, (m, a, b) => a + b.toUpperCase()).replace(/\u0000(\d+)\u0000/g, (m, k) => keep[+k]);
+}
+
 // Fonts with wrong glyph widths make pdf.js insert spaces inside words ("Adve rtising", "Re ve nue s").
 // Rejoin runs of fragments when the joined word occurs in the document's prose and a fragment does not.
 // learned: letters the bad font splits after ("Adve rtising", "Re ve nue s": always after "e"), counted
@@ -1147,10 +1263,14 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     const lines = [];
     let line = null;
     const flush = () => { if (line && squash(line.text)) lines.push(line); line = null; };
+    const upright = []; // text turned 90° (reading upwards): table column headers, axis labels, margin stamps
     for (const it of tc.items) {
       if (typeof it.str !== 'string') continue;
       const [a, b, c, d, e, f] = it.transform;
-      if (Math.abs(b) > Math.abs(a) * 0.5 || Math.abs(c) > Math.abs(d) * 0.5) continue; // rotated (arXiv stamp, axis labels)
+      if (Math.abs(b) > Math.abs(a) * 0.5 || Math.abs(c) > Math.abs(d) * 0.5) { // rotated (arXiv stamp, axis labels)
+        if (b > 0 && c < 0 && Math.abs(a) < b * 0.1 && it.str.trim()) upright.push({ str: it.str, x: e, y: f, size: b, w: it.width || 0 });
+        continue;
+      }
       const size = Math.abs(d) || Math.hypot(a, b) || 10;
       if (!it.str.trim()) { // whitespace runs: a space, never geometry (some are 40pt wide)
         if (line && it.str && !/\s$/.test(line.text)) { line.text += ' '; line.parts.push({ str: ' ', size, bold: false, italic: false, sup: false }); }
@@ -1183,6 +1303,9 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       line.eol = !!it.hasEOL;
     }
     flush();
+    // a landscape page (every line turned) is not a header row: only a few short upright runs qualify
+    if (upright.length <= Math.max(60, tc.items.length * 0.25)) lines.push(...uprightHeaders(upright, p, vp));
+    joinCaptionTitles(lines);
     // a big operator with limits inside a sentence splits its line in three ("… = ∑ … z_t where …"): rejoin
     for (let i = 0; i < lines.length; i++) {
       const b = lines[i];
@@ -1246,6 +1369,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   let all = pages.flatMap((pg) => pg.lines);
   const vocab = new Set();
   for (const l of all) for (const w of l.text.toLowerCase().match(/\p{L}{2,}/gu) || []) vocab.add(w);
+  const cases = caseMap(all);
   const splitAfter = new Map();
   pages.forEach((pg) => (pg.figs || []).forEach((f) => { if (f.tableHtml) joinSplitWords(f.tableHtml, vocab, splitAfter); }));
   let usedOcr = false;
@@ -1468,6 +1592,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     title = infoTitle && infoTitle.length >= 6 && !/^(microsoft word|untitled|\S+\.(docx?|tex|pdf))/i.test(infoTitle) ? infoTitle : '';
   }
   if (!title) title = fileName.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ') || 'Untitled document';
+  title = unshout(title, cases);
 
   let byline = '';
   const absIdx = all.findIndex((l) => l.page <= 2 && ABSTRACT.test(l.text) && l.text.length < 200);
@@ -1484,7 +1609,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     front.forEach((l) => { l.drop = true; });
   }
   const infoAuthor = squash(info.Author);
-  if (infoAuthor && infoAuthor.length > 3 && !/^(user|admin|administrator|owner|author|unknown)$/i.test(infoAuthor) && !/\.(docx?|tex)$/i.test(infoAuthor)) byline = infoAuthor;
+  if (infoAuthor && infoAuthor.length > 3 && /\s/.test(infoAuthor) && !/^(user|admin|administrator|owner|author|unknown)$/i.test(infoAuthor) && !/\.(docx?|tex)$/i.test(infoAuthor)) byline = infoAuthor;
   if (byline.length > 200) byline = byline.slice(0, 197).replace(/,[^,]*$/, '') + ' et al.';
 
   // ---------- 5. classify lines into blocks ----------
@@ -1506,6 +1631,8 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     const plainNum = num && /^\d+(\.\d+)+\.?$/.test(num[1]) && /^\p{Lu}/u.test(num[2]) && t.length < 80 &&
       l.width < typical * 0.75 && l.size >= body * 0.95;
     if (!(large || bold || plainNum || (known && (caps || num || l.size >= body * 0.98)) || (num && caps))) return 0;
+    if (!num && /^\p{Ll}/u.test(t) && !/^\p{Ll}\p{Lu}/u.test(t)) return 0; // the rest of a wrapped bold sentence
+    if (!large && !num && !known && words(t) > 12) return 0; // a bold lead sentence (risk factors, pull quotes), not a heading
     if (inRefsNow && !(known || l.size >= body * 1.12)) return 0;
     if (numberedDoc && !num && !known && l.size < body * 1.25) return 0;
     if (num && /^[A-H]\.?$/.test(num[1]) && seenRefs) return 2; // appendices after the references
@@ -1517,9 +1644,19 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     if (num && /^[IVX]+\.$/.test(num[1])) return 2;
     if (num && /^[A-H]\.$/.test(num[1])) return 3;
     if (/^appendix\b/i.test(t)) return 2;
-    if (known || l.size >= body * 1.3) return 2;
+    if (known || l.size >= body * 1.3 || (topTier && l.size >= topTier - 0.3)) return 2;
     return 3;
   };
+  // Unnumbered headings in two sizes and none large enough for a section on size alone (HBS cases:
+  // 13pt sections, 12pt subsections): the largest size marks the sections.
+  let topTier = 0;
+  {
+    const plain = all.filter((l) => !l.drop && !NUMBERED.test(l.text) && headingLevel(l, false) === 3).map((l) => Math.round(l.size * 2) / 2);
+    const tiers = [...new Set(plain)].sort((a, b) => b - a);
+    const backMatter = /^(endnotes|notes|acknowledge?ments?|appendix|exhibits?)\b/i;
+    const sized = all.some((l) => !l.drop && !NUMBERED.test(l.text) && headingLevel(l, false) === 2 && !REFS.test(l.text) && !backMatter.test(l.text));
+    if (!sized && tiers.length >= 2 && tiers[0] - tiers[1] >= 0.5 && tiers[0] >= body * 1.1) topTier = tiers[0];
+  }
 
   numberedDoc = all.filter((l) => !l.drop && NUMBERED.test(l.text) && /^\d/.test(l.text) && (l.bold || l.size >= body * 1.12)).length >= 3;
   const blocks = [];
@@ -1748,7 +1885,9 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   };
   let pendingFigs = [];
   const TABLE_CAP = /^\s*(<[^>]+>\s*)*(S\d+\s+)?(table|tab\.|exhibit)\b/i;
-  const figHtml = (f, cap) => (f.tableHtml && (f.table || TABLE_CAP.test(cap || '')) ? `<table>${cap || f.tableNote ? `<caption>${cap}${f.tableNote ? `${cap ? '<br>' : ''}<small>${f.tableNote}</small>` : ''}</caption>` : ''}${joinSplitWords(f.tableHtml, vocab, splitAfter)}</table>` : `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`);
+  // ALL-CAPS captions in sentence case, tags left alone
+  const capCase = (h) => (!h || /\p{Ll}/u.test(h.replace(/^\s*<b>.*?<\/b>/, '').replace(/<[^>]+>/g, '')) ? h : h.replace(/>([^<]+)</g, (m, t) => '>' + unshout(t, cases) + '<').replace(/^([^<]+)/, (m, t) => unshout(t, cases)).replace(/>([^<]+)$/, (m, t) => '>' + unshout(t, cases)));
+  const figHtml = (f, cap0) => { const cap = capCase(cap0); return (f.tableHtml && (f.table || TABLE_CAP.test(cap || '')) ? `<table>${cap || f.tableNote ? `<caption>${cap}${f.tableNote ? `${cap ? '<br>' : ''}<small>${f.tableNote}</small>` : ''}</caption>` : ''}${joinSplitWords(f.tableHtml, vocab, splitAfter)}</table>` : `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`); };
   const eqNo = (f) => (f.eqno ? `<span data-wk-eqno="">${esc(f.eqno)}</span>` : '');
   const eqHtml = (f) => (f.mathml ? `<p data-wk-eq="">${f.mathml}${eqNo(f)}</p>` : `<p data-wk-eq=""><img src="${f.src}" alt="" data-wk-math="${f.cssW}">${eqNo(f)}</p>`);
   const flushFigs = () => { for (const f of pendingFigs) if (f.src || f.mathml) html += f.eq ? eqHtml(f) : figHtml(f, ''); pendingFigs = []; };
@@ -1818,7 +1957,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       closeRefs();
       const text = squash(b.lines.map((l) => l.text).join(' '));
       if (ABSTRACT.test(text) && text.length < 20) continue; // the lead needs no heading
-      html += `<h${b.level}>${esc(text)}</h${b.level}>`;
+      html += `<h${b.level}>${esc(unshout(text, cases))}</h${b.level}>`;
       continue;
     }
     if (b.type === 'li') {
@@ -1848,12 +1987,14 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
         const last = pendingFigs.pop();
         flushFigs();
         html += figHtml(last, cap);
-      } else html += `<p>${cap}</p>`;
+      } else html += `<p>${capCase(cap)}</p>`;
     } else {
       const plain = squash(inner.replace(/<[^>]+>/g, ''));
       // lone chart labels, equation numbers, "(PDF)" stubs
       if (plain.length < 15 || (b.lines.length === 1 && plain.length < 32 && !/[.!?:]$/.test(plain))) continue;
-      html += `<p>${inner}</p>`;
+      // a short paragraph set wholly in bold (a lead sentence over the text it introduces) stays bold
+      const allBold = b.lines.every((l) => l.bold) && plain.length < 320 && !/<b>/.test(inner);
+      html += allBold ? `<p><b>${inner}</b></p>` : `<p>${inner}</p>`;
     }
   }
   flushFigs();

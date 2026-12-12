@@ -146,6 +146,12 @@ async function render(bytes, { fileName, sourceHref }) {
     closeTitle: 'Back to the upload screen',
     onClose: showUpload,
     onViewOriginal: sourceHref ? () => window.open(sourceHref, '_blank', 'noopener') : null,
+    onPrint: () => {
+      host.style.position = 'static';
+      const done = () => { window.removeEventListener('afterprint', done); host.style.position = 'fixed'; };
+      window.addEventListener('afterprint', done);
+      window.print();
+    },
     onPrefs: (p) => { setTheme(p.theme); Object.assign(viewPrefs, { textSize: p.size, pageWidth: p.width }); chrome.storage.local.set({ theme: p.theme, textSize: p.size, pageWidth: p.width }); },
   });
   shadow.append(style, root);

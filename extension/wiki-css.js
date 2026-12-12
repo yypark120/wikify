@@ -327,6 +327,29 @@ sup.ref a { color: var(--link); }
   .search input { border-right: 1px solid var(--border); border-radius: 2px; }
   .infobox, .thumb { float: none; width: auto; max-width: none; margin: .6em 0 1em; }
 }
+/* ---------- print / Save as PDF ---------- */
+@media print {
+  .root, .root.dark {
+    position: static; inset: auto; overflow: visible; height: auto;
+    --bg: #fff; --text: #000; --muted: #54595d; --link: #000; --link-visited: #000;
+    --border: #a2a9b1; --border-soft: #c8ccd1; --box-bg: #f8f9fa; --th: #eaecf0;
+    background: #fff; color: #000;
+  }
+  .bar, .toc, .appearance, .tabs, .toc-toggle, .hatnote, .search { display: none !important; }
+  .layout, .layout.no-toc, .layout.toc-hidden, .layout.appearance-hidden { display: block; max-width: none; padding: 0; }
+  .page { font-size: 11pt !important; padding: 0; }
+  .title { font-size: 2em; }
+  a { color: #000; }
+  a.external::after { display: none; }
+  .content h2, .content h3, .content h4 { break-after: avoid; }
+  .thumb, .infobox, .wikitable, figure, img, .wk-eq { break-inside: avoid; }
+  .table-wrap { overflow: visible; }
+  .references { column-width: auto; columns: 2; }
+  .footer { border-top: 1px solid #c8ccd1; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@page { margin: 16mm 14mm; }
+
 @media (prefers-reduced-motion: reduce) {
   .root { scroll-behavior: auto; }
   .flash { animation: none; }

@@ -114,7 +114,25 @@ if (!swS) { console.log('✗ extension service worker not found'); failed = true
 const extId = await evalIn(swS, 'chrome.runtime.id');
 
 // via 'panel': the on-page panel; via 'popup': the toolbar popup used on pages the panel can't reach
-async function uploadThroughPanel(pdf, expectTitle, label, via = 'panel') {
+// "Download as PDF": the tab calls window.print(); stub it, then render the print layout the way
+// Save as PDF does and read the text back
+async function printCheck(vS, expectTitle) {
+  const clicked = await evalIn(vS, `(() => { window.print = () => { window.__printed = true; }; const r = document.querySelector('#view > div').shadowRoot;
+    const b = [...r.querySelectorAll('.tab')].find((t) => t.textContent === 'Download as PDF'); if (!b) return 'no button'; b.click(); return String(window.__printed); })()`);
+  if (clicked !== 'true') throw new Error('Download as PDF did not open the print dialog: ' + clicked);
+  const pdf = await call('Page.printToPDF', { printBackground: true }, vS);
+  await evalIn(vS, `window.dispatchEvent(new Event('afterprint')), 'ok'`);
+  if (!pdf.result) throw new Error('printToPDF failed: ' + JSON.stringify(pdf.error));
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(Buffer.from(pdf.result.data, 'base64')) }).promise;
+  let text = '';
+  for (let i = 1; i <= doc.numPages; i++) text += (await (await doc.getPage(i)).getTextContent()).items.map((x) => x.str).join(' ') + ' ';
+  if (!text.includes(expectTitle) || !text.includes('line 11')) throw new Error('printed PDF is missing the article text');
+  if (/Search this article|Appearance/.test(text)) throw new Error('printed PDF includes the page chrome');
+  console.log(`✓ Download as PDF: ${doc.numPages}-page PDF with the whole article and no menus`);
+}
+
+async function uploadThroughPanel(pdf, expectTitle, label, via = 'panel', checkPrint = false) {
   const { targetId } = (await call('Target.createTarget', { url: via === 'popup' ? `chrome-extension://${extId}/popup.html` : `http://localhost:${port}/` })).result;
   await sleep(1200);
   if (via === 'panel') {
@@ -137,10 +155,13 @@ async function uploadThroughPanel(pdf, expectTitle, label, via = 'panel') {
   if (via === 'popup' && (await targets()).some((t) => t.targetId === targetId)) throw new Error('popup stayed open');
   const vS = await attach(viewer.targetId);
   for (let i = 0; i < 400; i++) {
-    const o = JSON.parse(await evalIn(vS, `JSON.stringify({ reading: document.body.classList.contains('reading'), title: document.title, status: document.getElementById('statusText')?.textContent || '' })`));
+    const raw = await evalIn(vS, `JSON.stringify({ reading: document.body.classList.contains('reading'), title: document.title, status: document.getElementById('statusText')?.textContent || '' })`);
+    if (raw.startsWith('EXC')) { await sleep(250); continue; } // the viewer page is still loading
+    const o = JSON.parse(raw);
     if (o.reading) {
       if (!o.title.includes(expectTitle)) throw new Error(`viewer title "${o.title}", expected "${expectTitle}"`);
       console.log(`✓ ${label}: viewer opened after the upload and rendered "${o.title}"`);
+      if (checkPrint) await printCheck(vS, expectTitle);
       return;
     }
     if (/couldn|no longer|isn't/i.test(o.status)) throw new Error('viewer error: ' + o.status);
@@ -150,7 +171,7 @@ async function uploadThroughPanel(pdf, expectTitle, label, via = 'panel') {
 }
 
 try {
-  await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF');
+  await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF', 'panel', true);
   await uploadThroughPanel(scanPdf, 'Scanned Field Memo', 'scanned PDF (OCR in the extension)');
   await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF from the toolbar popup', 'popup');
 } catch (e) {

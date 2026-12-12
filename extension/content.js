@@ -58,6 +58,28 @@
     prefs,
     onClose: close,
     onViewOriginal: close,
+    onPrint: (title) => {
+      // print only the overlay: hide the page under it and let the overlay flow as a document
+      const st = document.createElement('style');
+      st.textContent = '@media print { html > body { display: none !important; } }';
+      document.documentElement.append(st);
+      const saved = ['position', 'inset', 'overflow'].map((k) => [k, host.style.getPropertyValue(k), host.style.getPropertyPriority(k)]);
+      const htmlOverflow = [html.style.getPropertyValue('overflow'), html.style.getPropertyPriority('overflow')];
+      host.style.setProperty('position', 'static', 'important');
+      host.style.setProperty('inset', 'auto', 'important');
+      html.style.setProperty('overflow', 'visible', 'important');
+      const prevTitle = document.title;
+      document.title = title; // Save as PDF suggests this as the file name
+      const done = () => {
+        window.removeEventListener('afterprint', done);
+        st.remove();
+        saved.forEach(([k, v, pr]) => (v ? host.style.setProperty(k, v, pr) : host.style.removeProperty(k)));
+        html.style.setProperty('overflow', htmlOverflow[0], htmlOverflow[1]);
+        document.title = prevTitle;
+      };
+      window.addEventListener('afterprint', done);
+      window.print();
+    },
     onPrefs: (p) => { try { chrome.storage.local.set({ theme: p.theme, textSize: p.size, pageWidth: p.width }); } catch (_) { /* ignore */ } },
   });
   shadow.append(style, root);
