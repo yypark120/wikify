@@ -75,7 +75,14 @@ let chromeErr = '';
 ch.stderr.on('data', (d) => { chromeErr = (chromeErr + d).slice(-4000); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = false;
-const finish = () => { ch.kill(); srv.close(); fs.rmSync(work, { recursive: true, force: true }); process.exit(failed ? 1 : 0); };
+// Chrome may still be writing its profile after kill(): wait for it to exit, and never fail on cleanup
+const finish = async () => {
+  ch.kill();
+  srv.close();
+  await Promise.race([new Promise((r) => ch.once('exit', r)), sleep(3000)]);
+  try { fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp dir */ }
+  process.exit(failed ? 1 : 0);
+};
 setTimeout(() => { console.log('✗ timed out'); failed = true; finish(); }, 240000);
 
 let ver;
