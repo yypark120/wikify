@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { createWorker } from 'tesseract.js';
 import { pdfToInput } from '../extension/pdf-parse.mjs';
 
@@ -287,16 +287,20 @@ const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} 
 
 // 5. PDF: local OCR on a scanned image-only PDF
 {
+  // CI runners have no system fonts: draw the scan with the Liberation Sans that ships with pdf.js
+  const FONTS = path.resolve('node_modules/pdfjs-dist/standard_fonts');
+  GlobalFonts.registerFromPath(path.join(FONTS, 'LiberationSans-Regular.ttf'), 'ScanSans');
+  GlobalFonts.registerFromPath(path.join(FONTS, 'LiberationSans-Bold.ttf'), 'ScanSans');
   const c = createCanvas(900, 1200);
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, 900, 1200);
   ctx.fillStyle = '#000';
-  ctx.font = 'bold 42px sans-serif';
+  ctx.font = 'bold 42px ScanSans';
   ctx.fillText('Scanned Archive Memo', 70, 120);
-  ctx.font = 'bold 28px sans-serif';
+  ctx.font = 'bold 28px ScanSans';
   ctx.fillText('1. Overview', 70, 220);
-  ctx.font = '22px sans-serif';
+  ctx.font = '22px ScanSans';
   ctx.fillText('This page is an embedded scan with zero text operators.', 70, 275);
   ctx.fillText('Local optical character recognition recovers the prose.', 70, 310);
   const jpg = c.toBuffer('image/jpeg', 95);
