@@ -74,7 +74,12 @@ self.WikifyCore = (() => {
       return t || squash(raw);
     };
     let title = cleanTitle(input.title) || siteName;
+    // "A|B|C" or "A; B; C" (PDF metadata) -> "A, B and C"
     let byline = squash(input.byline).replace(/^by\s+/i, '');
+    if (/\||;\s/.test(byline)) {
+      const names = byline.split(/\s*\|\s*|;\s+/).filter(Boolean);
+      byline = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join('');
+    }
     if (byline.length > 200 || /^https?:/i.test(byline)) byline = '';
     let published = parseDate(input.published);
     const publishedDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(squash(input.published));
@@ -793,37 +798,63 @@ self.WikifyCore = (() => {
     if (rows.children.length) infobox.append(rows);
     content.prepend(infobox);
 
-    // ---------- page chrome ----------
+    // ---------- page chrome (Vector 2022 layout) ----------
     const root = el('div', 'root');
     root.tabIndex = -1;
     const prefersDark = (() => { try { return matchMedia('(prefers-color-scheme: dark)').matches; } catch (_) { return false; } })();
-    let dark = opts.theme === 'dark' || (opts.theme !== 'light' && prefersDark);
-    root.classList.toggle('dark', dark);
+    const prefs = { theme: opts.theme || 'auto', size: 'standard', width: 'standard', ...(opts.prefs || {}) };
+    if (opts.theme) prefs.theme = opts.theme;
+    const applyPrefs = () => {
+      root.classList.toggle('dark', prefs.theme === 'dark' || (prefs.theme === 'auto' && prefersDark));
+      root.dataset.size = prefs.size;
+      root.dataset.width = prefs.width;
+    };
+    applyPrefs();
+    const svg = (d) => { const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 20 20'); s.setAttribute('aria-hidden', 'true'); const p = doc.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p); return s; };
+    const ICON_MENU = 'M1 3v2h18V3zm0 8h18V9H1zm0 6h18v-2H1z';
+    const ICON_SEARCH = 'M12.2 13.6a7 7 0 1 1 1.4-1.4l5.4 5.4-1.4 1.4zM3 8a5 5 0 1 0 10 0A5 5 0 0 0 3 8';
+    const ICON_EYE = 'M10 14.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9M10 3C3 3 0 10 0 10s3 7 10 7 10-7 10-7-3-7-10-7m0 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5';
+    const iconBtn = (d, label) => { const b = el('button', 'icon-btn'); b.type = 'button'; b.title = label; b.setAttribute('aria-label', label); b.append(svg(d)); return b; };
 
+    // header: menu, wordmark, search, appearance, exit
     const bar = el('header', 'bar');
-    const brand = el('div', 'brand');
-    brand.append(el('span', 'name', siteName), el('small', null, 'Wikipedia-style view'));
-    const actions = el('div', 'actions');
-    const themeBtn = el('button', 'btn', dark ? 'Light' : 'Dark');
-    themeBtn.type = 'button';
-    themeBtn.addEventListener('click', () => {
-      dark = root.classList.toggle('dark');
-      themeBtn.textContent = dark ? 'Light' : 'Dark';
-      if (opts.onTheme) opts.onTheme(dark ? 'dark' : 'light');
-    });
-    actions.append(themeBtn);
+    const barStart = el('div', 'bar-start');
+    const menuBtn = iconBtn(ICON_MENU, 'Contents');
+    const brand = el('a', 'brand');
+    brand.setAttribute('href', '#top');
+    brand.append(el('span', 'wordmark', 'Wikify'), el('span', 'tagmark', 'The Wikipedia-style reader'));
+    barStart.append(menuBtn, brand);
+    const search = el('form', 'search');
+    search.setAttribute('role', 'search');
+    const sIcon = el('span', 'search-icon');
+    sIcon.append(svg(ICON_SEARCH));
+    const sInput = el('input');
+    sInput.type = 'search';
+    sInput.placeholder = 'Search this article';
+    sInput.setAttribute('aria-label', 'Search this article');
+    const sCount = el('span', 'search-count');
+    const sBtn = el('button', 'cdx-btn', 'Search');
+    sBtn.type = 'submit';
+    const sField = el('div', 'search-field');
+    sField.append(sIcon, sInput, sCount);
+    search.append(sField, sBtn);
+    const barEnd = el('div', 'bar-end');
+    const appearBtn = iconBtn(ICON_EYE, 'Appearance');
+    barEnd.append(appearBtn);
     if (opts.onClose) {
-      const exitBtn = el('button', 'btn', opts.closeLabel || 'Exit ✕');
+      const exitBtn = el('button', 'quiet-btn', opts.closeLabel || 'Exit');
       exitBtn.type = 'button';
       exitBtn.title = opts.closeTitle || 'Back to the original page (Esc)';
       exitBtn.addEventListener('click', () => opts.onClose());
-      actions.append(exitBtn);
+      barEnd.append(exitBtn);
     }
-    bar.append(brand, actions);
+    bar.append(barStart, search, barEnd);
 
     const layout = el('div', 'layout');
     const col = el('div', 'col');
     const pageEl = el('main', 'page');
+
+    const h1 = el('h1', 'title', c.title);
     const tabs = el('div', 'tabs');
     const tabsL = el('div');
     const tabsR = el('div');
@@ -836,8 +867,6 @@ self.WikifyCore = (() => {
       tabsR.append(t);
     }
     tabs.append(tabsL, tabsR);
-
-    const h1 = el('h1', 'title', c.title);
     const tagline = el('div', 'tagline', `From ${siteName}, the free encyclopedia`);
     const hatnote = el('div', 'hatnote');
     if (isWeb) {
@@ -856,7 +885,11 @@ self.WikifyCore = (() => {
       box.append(txt);
       notice.push(box);
     }
-    pageEl.append(tabs, h1, tagline, hatnote, ...notice, content);
+    const titleRow = el('div', 'titlebar');
+    const tocToggle = iconBtn(ICON_MENU, 'Show contents');
+    tocToggle.classList.add('toc-toggle');
+    titleRow.append(tocToggle, h1);
+    pageEl.append(titleRow, tabs, tagline, hatnote, ...notice, content);
 
     const cats = [...new Set((input.categories || []).map(squash).filter((x) => x && x.length < 40))].slice(0, 8);
     if (cats.length) {
@@ -880,34 +913,103 @@ self.WikifyCore = (() => {
     const heads = [...content.querySelectorAll('h2,h3,h4')];
     heads.forEach((h, i) => { if (!h.id) h.id = 'sec-' + (i + 1); });
     const tocLinks = [];
+    const pinHead = (title, onHide) => {
+      const hd = el('div', 'pin-head');
+      const hide = el('button', 'pin-btn', 'hide');
+      hide.type = 'button';
+      hide.addEventListener('click', onHide);
+      hd.append(el('h2', null, title), hide);
+      return hd;
+    };
     if (heads.length >= 2) {
       const toc = el('nav', 'toc');
       toc.setAttribute('aria-label', 'Contents');
-      toc.append(el('h2', null, 'Contents'));
+      toc.append(pinHead('Contents', () => layout.classList.add('toc-hidden')));
       const ul = el('ul');
-      const addItem = (cls, num, text, id) => {
+      const addItem = (cls, text, id) => {
         const li = el('li', cls);
         const a = el('a');
         a.setAttribute('href', '#' + id);
-        if (num) a.append(el('span', 'tocnum', num));
         a.append(text);
         li.append(a);
         ul.append(li);
         return a;
       };
-      addItem('l0', '', '(Top)', 'top');
-      const n = [0, 0, 0];
-      heads.forEach((h) => {
-        const l = +h.tagName[1] - 2;
-        n[l]++;
-        for (let j = l + 1; j < 3; j++) n[j] = 0;
-        tocLinks.push([h, addItem('l' + l, n.slice(0, l + 1).join('.'), squash(h.textContent), h.id)]);
-      });
+      tocLinks.push([null, addItem('l0', '(Top)', 'top')]);
+      heads.forEach((h) => tocLinks.push([h, addItem('l' + (+h.tagName[1] - 2), squash(h.textContent), h.id)]));
       toc.append(ul);
       layout.append(toc);
-    } else layout.classList.add('no-toc');
+      const showToc = () => { layout.classList.toggle('toc-hidden'); };
+      tocToggle.addEventListener('click', showToc);
+      menuBtn.addEventListener('click', showToc);
+    } else { layout.classList.add('no-toc'); menuBtn.hidden = true; }
     layout.append(col);
+
+    // ---------- appearance panel ----------
+    const appear = el('nav', 'appearance');
+    appear.setAttribute('aria-label', 'Appearance');
+    appear.append(pinHead('Appearance', () => layout.classList.add('appearance-hidden')));
+    const group = (label, key, choices, note) => {
+      const g = el('fieldset', 'ap-group');
+      const lg = el('legend', null, label);
+      if (note) lg.append(' ', el('span', 'ap-note', note));
+      g.append(lg);
+      const name = 'wk-' + key + '-' + Math.random().toString(36).slice(2, 7);
+      choices.forEach(([v, text]) => {
+        const lb = el('label');
+        const r = el('input');
+        r.type = 'radio'; r.name = name; r.value = v; if (prefs[key] === v) { r.setAttribute('checked', ''); r.checked = true; }
+        r.addEventListener('change', () => {
+          prefs[key] = v;
+          applyPrefs();
+          if (key === 'theme' && opts.onTheme) opts.onTheme(v);
+          if (opts.onPrefs) opts.onPrefs({ ...prefs });
+        });
+        lb.append(r, el('span', null, text));
+        g.append(lb);
+      });
+      appear.append(g);
+    };
+    group('Text', 'size', [['small', 'Small'], ['standard', 'Standard'], ['large', 'Large']]);
+    group('Width', 'width', [['standard', 'Standard'], ['wide', 'Wide']]);
+    group('Color', 'theme', [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']], '(beta)');
+    layout.append(appear);
+    appearBtn.addEventListener('click', () => layout.classList.toggle('appearance-hidden'));
     root.append(bar, layout);
+
+    // ---------- search within the article ----------
+    let hits = [], hitAt = -1, lastQ = '';
+    const HL = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined';
+    const findAll = (q) => {
+      const out = [];
+      const ql = q.toLowerCase();
+      const walk = doc.createTreeWalker(pageEl, 4 /* SHOW_TEXT */);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const t = n.nodeValue.toLowerCase();
+        for (let i = t.indexOf(ql); i !== -1; i = t.indexOf(ql, i + ql.length)) {
+          const r = doc.createRange();
+          r.setStart(n, i); r.setEnd(n, i + ql.length);
+          out.push(r);
+        }
+      }
+      return out;
+    };
+    search.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = sInput.value.trim();
+      if (!q) { sCount.textContent = ''; if (HL) CSS.highlights.delete('wk-find'); return; }
+      if (q !== lastQ) {
+        lastQ = q; hits = findAll(q); hitAt = -1;
+        if (HL) CSS.highlights.set('wk-find', new Highlight(...hits));
+      }
+      if (!hits.length) { sCount.textContent = 'No results'; return; }
+      hitAt = (hitAt + 1) % hits.length;
+      sCount.textContent = `${hitAt + 1}/${hits.length}`;
+      if (HL) CSS.highlights.set('wk-find-current', new Highlight(hits[hitAt]));
+      const n = hits[hitAt].startContainer.parentElement;
+      if (n) n.scrollIntoView({ block: 'center' });
+    });
+    sInput.addEventListener('input', () => { if (!sInput.value.trim()) { lastQ = ''; hits = []; sCount.textContent = ''; if (HL) { CSS.highlights.delete('wk-find'); CSS.highlights.delete('wk-find-current'); } } });
 
     // ---------- behaviour ----------
     root.addEventListener('click', (e) => {
@@ -927,7 +1029,7 @@ self.WikifyCore = (() => {
       if (!tocLinks.length) return;
       const top = root.getBoundingClientRect().top;
       let cur = null;
-      for (const [h, a] of tocLinks) { if (h.getBoundingClientRect().top - top <= 90) cur = a; else break; }
+      for (const [h, a] of tocLinks) { if (!h || h.getBoundingClientRect().top - top <= 90) cur = a; else break; }
       tocLinks.forEach(([, a]) => a.classList.toggle('active', a === cur));
     };
     root.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(spy); } }, { passive: true });

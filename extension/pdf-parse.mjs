@@ -257,7 +257,7 @@ const NUMBERED = /^((?:\d+\.)*\d+\.?|[IVX]{1,6}\.|[A-H]\.)\s+(\S.*)$/;
 const CAP_STRICT = /^(S\d+\s+)?(fig(ure)?\.?|table|tab\.|algorithm|listing|exhibit|chart|box|abb(?:ildung)?\.?|tabelle|grafik|cuadro|gráfico|figura|tableau|schéma|encadré|diagramme|図|表|그림)\s*((?:[A-Z]\.?)?[\dIVX]+(\.\d+)?[a-z]?|[A-H](?=\s*[.:—–-]\s*[\p{Lu}]))\s*[.:|—–-]\s*/iu;
 // "Exhibit 1 Comparison of ..." (no punctuation): only a short line whose title
 // starts with a capital, so wrapped prose like "Exhibit 2 for the ..." is not one.
-const CAP_LOOSE = /^(S\d+\s+)?([Ff]ig(?:ure)?\.?|FIG(?:URE)?\.?|[Tt]able|TABLE|[Ee]xhibit|EXHIBIT|[Cc]hart|CHART|[Aa]bb(?:ildung)?\.?|[Tt]abelle|[Ff]igura|[Tt]ableau|[Cc]uadro)\s*((?:[A-Z]\.?)?[\dIVX]+(?:\.\d+)?[a-z]?)\s+(?=[\p{Lu}(“"‘'$%\d])/u;
+const CAP_LOOSE = /^(S\d+\s+)?([Ff]ig(?:ure)?\.?|FIG(?:URE)?\.?|[Tt]able|TABLE|[Ee]xhibit|EXHIBIT|[Cc]hart|CHART|[Aa]bb(?:ildung)?\.?|[Tt]abelle|[Ff]igura|[Tt]ableau|[Cc]uadro)\s*((?:[A-Z]\.?)?[\dIVX]+(?:\.\d+)?[a-z]?|[A-Z])\s+(?=[\p{Lu}(“"‘'$%\d])/u;
 const CAPTION = {
   test: (t) => CAP_STRICT.test(t) || (t.length <= 140 && !/[,;]$/.test(t) && CAP_LOOSE.test(t)),
   label: (h) => { const m = CAP_STRICT.exec(h) || CAP_LOOSE.exec(h); return m ? `<b>${squash(m[0]).replace(/[|—–-]$/, '').replace(/[.:]?$/, ':')}</b> ${h.slice(m[0].length)}` : h; },
@@ -500,6 +500,18 @@ function findFigures(boxes, lines, pw, ph) {
       }
     }
   }
+  // a drawn exhibit (org chart, diagram) whose captions and bullet notes sit below the drawing:
+  // everything between the drawing and its "Source:" line belongs to it
+  for (const f of kept) {
+    if (f.img || f.table) continue;
+    const xo = (l) => l.x0 < f.x1 + 20 && l.x1 > f.x0 - 20;
+    const src = lines.filter((l) => !l.inFig && SOURCE.test(l.text) && l.y < f.y0 && f.y0 - l.y < 140 && l.x0 < f.x1 && l.x0 >= f.x0 - 30).sort((a, b) => b.y - a.y)[0];
+    if (!src) continue;
+    const gap = lines.filter((l) => !l.inFig && !l.capLine && l !== src && l.y < f.y0 && l.y > src.y + 1 && xo(l));
+    if (!gap.length || gap.some((l) => l.size > bodySize * 0.95 || CAPTION.test(l.text) || (l.x1 - l.x0) > longW * 0.8)) continue;
+    gap.forEach((l) => { l.inFig = true; const lb = lineBox(l); f.x0 = Math.min(f.x0, lb.x0); f.x1 = Math.max(f.x1, lb.x1); f.y0 = Math.min(f.y0, lb.y0); });
+    f.labels += gap.length; f.diagram = true;
+  }
   // keep neighbouring text (body lines, captions) out of the crop
   for (const f of kept) {
     const cy = (f.y0 + f.y1) / 2, hh = f.y1 - f.y0;
@@ -574,7 +586,9 @@ function findFigures(boxes, lines, pw, ph) {
     const inner = lines.filter((l) => l.inFig && !l.capLine && (l.x0 + l.x1) / 2 > f.x0 - 2 && (l.x0 + l.x1) / 2 < f.x1 + 2 && l.y > f.y0 - 2 && l.y < f.y1 + 2);
     try {
       const rules = boxes.filter((b) => b.y1 - b.y0 <= 1.6 && b.x1 - b.x0 >= (f.x1 - f.x0) * 0.5 && b.x0 >= f.x0 - 4 && b.x1 <= f.x1 + 4 && b.y0 >= f.y0 - 4 && b.y1 <= f.y1 + 4);
-      const res = textTable(inner) || (rules.length >= 4 ? ruledTable(inner, rules, f) : null);
+      let res = textTable(inner) || (rules.length >= 4 ? ruledTable(inner, rules, f) : null);
+      // a text-only grid of a few boxes (an org chart) is a diagram: keep it as a picture
+      if (res && !f.table && (f.diagram ? !inner.some((l) => /^[\s$€£(−-]*\d[\d.,]*%?\)?$/.test(l.text)) : !inner.some((l) => /\d/.test(l.text)) && (res.html.match(/<tr/g) || []).length <= 4)) res = null;
       if (res) { f.tableHtml = res.html; f.tableNote = res.note; }
     } catch (_) { f.tableHtml = null; }
   }
@@ -865,12 +879,16 @@ function textTable(ls) {
     const gap = bands[k + 1].x0 - bands[k].x1;
     const occA = grid.filter((r) => r.cells[k] && !r.cells[k].skip).length;
     const occB = grid.filter((r) => r.cells[k + 1] && !r.cells[k + 1].skip).length;
-    const disjoint = grid.every((r) => !(r.cells[k] && r.cells[k + 1]));
-    if (gap < maxSz * 1.6 && disjoint && Math.min(occA, occB) <= Math.max(2, grid.length * 0.25)) {
+    const real = (c) => c && !c.skip;
+    // a cell spanning both bands (a two-digit rank under a one-digit column) does not conflict
+    const disjoint = grid.every((r) => !(real(r.cells[k]) && real(r.cells[k + 1])) && !(r.cells[k + 1]?.skip && !(real(r.cells[k]) && r.cells[k].span > 1)));
+    const bridged = grid.filter((r) => real(r.cells[k]) && r.cells[k].span === 2).length;
+    if (gap < maxSz * 1.6 && disjoint && (Math.min(occA, occB) <= Math.max(2, grid.length * 0.25) || bridged >= 2)) {
       bands[k].x1 = Math.max(bands[k].x1, bands[k + 1].x1);
       bands.splice(k + 1, 1);
       grid.forEach((r) => {
         if (!r.cells[k] && r.cells[k + 1]) r.cells[k] = r.cells[k + 1];
+        else if (real(r.cells[k]) && r.cells[k].span > 1) r.cells[k].span--;
         r.cells.splice(k + 1, 1);
       });
     } else k++;
@@ -1058,6 +1076,42 @@ function fixMappedCapitals(items) {
   }
 }
 
+// Fonts with wrong glyph widths make pdf.js insert spaces inside words ("Adve rtising", "Re ve nue s").
+// Rejoin runs of fragments when the joined word occurs in the document's prose and a fragment does not.
+// learned: letters the bad font splits after ("Adve rtising", "Re ve nue s": always after "e"), counted
+// from the vocabulary repairs, so a word missing from the prose ("De pre ciation") is still rejoined.
+function joinSplitWords(html, vocab, learned) {
+  const known = (w) => vocab.has(w.toLowerCase());
+  let total = 0, top = null;
+  for (const [ch, n] of learned) { total += n; if (!top || n > learned.get(top)) top = ch; }
+  const sureCh = total >= 3 && learned.get(top) >= total * 0.9 ? top : null;
+  return html.replace(/>([^<]+)</g, (m, text) => {
+    const words = text.split(/ +/);
+    if (words.length < 2) return m;
+    const out = [];
+    for (let i = 0; i < words.length;) {
+      let best = i;
+      for (let j = Math.min(words.length - 1, i + 5); j > i; j--) {
+        const run = words.slice(i, j + 1);
+        if (!/^\p{L}+$/u.test(run[0]) || !run.slice(1).every((w) => /^\/?\p{L}+$/u.test(w))) continue;
+        const parts = run.join('').split('/');
+        const someUnknown = run.some((w) => !known(w.replace(/^\//, '')));
+        if (parts.every((w) => w && known(w)) && someUnknown) {
+          best = j;
+          run.slice(0, -1).forEach((w) => { const ch = w.slice(-1).toLowerCase(); learned.set(ch, (learned.get(ch) || 0) + 1); });
+          break;
+        }
+        if (sureCh && someUnknown && run.slice(0, -1).every((w) => w.slice(-1).toLowerCase() === sureCh) && run.slice(1).every((w) => /^\p{Ll}/u.test(w)) &&
+          !known(run[run.length - 1]) && !known(run[0])) { best = j; break; }
+      }
+      out.push(words.slice(i, best + 1).join(''));
+      i = best + 1;
+    }
+    // "Income /Loss": no space before a slash joining two words
+    return '>' + out.join(' ').replace(/(\p{L}) \/(?=\p{L})/gu, '$1/') + '<';
+  });
+}
+
 export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', onProgress, makeCanvas, standardFontDataUrl, ocr } = {}) {
   const pdf = await pdfjs.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, standardFontDataUrl }).promise;
   const meta = await pdf.getMetadata().catch(() => ({}));
@@ -1190,6 +1244,10 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     if (!figs.length) page.cleanup(); // keep glyph data for the figure render
   }
   let all = pages.flatMap((pg) => pg.lines);
+  const vocab = new Set();
+  for (const l of all) for (const w of l.text.toLowerCase().match(/\p{L}{2,}/gu) || []) vocab.add(w);
+  const splitAfter = new Map();
+  pages.forEach((pg) => (pg.figs || []).forEach((f) => { if (f.tableHtml) joinSplitWords(f.tableHtml, vocab, splitAfter); }));
   let usedOcr = false;
   const totalChars = all.reduce((s, l) => s + l.text.length, 0);
   if (totalChars < 40) {
@@ -1690,7 +1748,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   };
   let pendingFigs = [];
   const TABLE_CAP = /^\s*(<[^>]+>\s*)*(S\d+\s+)?(table|tab\.|exhibit)\b/i;
-  const figHtml = (f, cap) => (f.tableHtml && (f.table || TABLE_CAP.test(cap || '')) ? `<table>${cap || f.tableNote ? `<caption>${cap}${f.tableNote ? `${cap ? '<br>' : ''}<small>${f.tableNote}</small>` : ''}</caption>` : ''}${f.tableHtml}</table>` : `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`);
+  const figHtml = (f, cap) => (f.tableHtml && (f.table || TABLE_CAP.test(cap || '')) ? `<table>${cap || f.tableNote ? `<caption>${cap}${f.tableNote ? `${cap ? '<br>' : ''}<small>${f.tableNote}</small>` : ''}</caption>` : ''}${joinSplitWords(f.tableHtml, vocab, splitAfter)}</table>` : `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`);
   const eqNo = (f) => (f.eqno ? `<span data-wk-eqno="">${esc(f.eqno)}</span>` : '');
   const eqHtml = (f) => (f.mathml ? `<p data-wk-eq="">${f.mathml}${eqNo(f)}</p>` : `<p data-wk-eq=""><img src="${f.src}" alt="" data-wk-math="${f.cssW}">${eqNo(f)}</p>`);
   const flushFigs = () => { for (const f of pendingFigs) if (f.src || f.mathml) html += f.eq ? eqHtml(f) : figHtml(f, ''); pendingFigs = []; };

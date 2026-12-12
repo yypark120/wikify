@@ -31,8 +31,8 @@
     return;
   }
 
-  let theme = 'auto';
-  try { theme = (await chrome.storage.local.get({ theme: 'auto' })).theme; } catch (_) { /* default */ }
+  let prefs = { theme: 'auto', size: 'standard', width: 'standard' };
+  try { const o = await chrome.storage.local.get({ theme: 'auto', textSize: 'standard', pageWidth: 'standard' }); prefs = { theme: o.theme, size: o.textSize, width: o.pageWidth }; } catch (_) { /* default */ }
 
   const html = document.documentElement;
   const prevOverflow = html.style.getPropertyValue('overflow');
@@ -55,10 +55,10 @@
 
   const root = self.WikifyCore.build(input, {
     doc: document,
-    theme,
+    prefs,
     onClose: close,
     onViewOriginal: close,
-    onTheme: (t) => { try { chrome.storage.local.set({ theme: t }); } catch (_) { /* ignore */ } },
+    onPrefs: (p) => { try { chrome.storage.local.set({ theme: p.theme, textSize: p.size, pageWidth: p.width }); } catch (_) { /* ignore */ } },
   });
   shadow.append(style, root);
   self.__wikifyClose = close;

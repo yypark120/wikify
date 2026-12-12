@@ -1,6 +1,6 @@
 // End-to-end check in a real browser with the extension loaded: open the toolbar panel on a
 // page, pick a PDF through the panel's file input, and confirm the viewer tab opens and renders
-// it. Runs twice: a text PDF, then a scanned PDF (on-device OCR).
+// it: a text PDF, a scanned PDF (on-device OCR), then a text PDF picked in the toolbar popup.
 //
 //   npm run test:e2e                 needs Chrome for Testing or Chromium (branded Chrome
 //   CHROME_PATH=/path/to/chrome ...  ignores --load-extension). Playwright's download is found
@@ -104,24 +104,30 @@ for (let i = 0; i < 40 && !swS; i++) {
 }
 if (!swS) { console.log('✗ extension service worker not found'); failed = true; finish(); }
 
-async function uploadThroughPanel(pdf, expectTitle, label) {
-  const { targetId } = (await call('Target.createTarget', { url: `http://localhost:${port}/` })).result;
+const extId = await evalIn(swS, 'chrome.runtime.id');
+
+// via 'panel': the on-page panel; via 'popup': the toolbar popup used on pages the panel can't reach
+async function uploadThroughPanel(pdf, expectTitle, label, via = 'panel') {
+  const { targetId } = (await call('Target.createTarget', { url: via === 'popup' ? `chrome-extension://${extId}/popup.html` : `http://localhost:${port}/` })).result;
   await sleep(1200);
-  const inj = await evalIn(swS, `chrome.tabs.query({url:'http://localhost:${port}/*'}).then((t) => chrome.scripting.executeScript({ target: { tabId: t[t.length - 1].id }, files: ['launcher.js'] })).then(() => 'ok', (e) => String(e))`);
-  if (inj !== 'ok') throw new Error('panel injection: ' + inj);
+  if (via === 'panel') {
+    const inj = await evalIn(swS, `chrome.tabs.query({url:'http://localhost:${port}/*'}).then((t) => chrome.scripting.executeScript({ target: { tabId: t[t.length - 1].id }, files: ['launcher.js'] })).then(() => 'ok', (e) => String(e))`);
+    if (inj !== 'ok') throw new Error('panel injection: ' + inj);
+  }
   const pS = await attach(targetId);
   await sleep(400);
   const doc = (await call('DOM.getDocument', { depth: -1, pierce: true }, pS)).result.root;
   const find = (n) => { if (n.nodeName === 'INPUT' && (n.attributes || []).includes('file')) return n; for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) { const f = find(c); if (f) return f; } return null; };
   const input = find(doc);
   if (!input) throw new Error('no file input in the panel');
-  if ((await evalIn(pS, `String(!!document.getElementById('__wikify_launcher__')?.shadowRoot)`)) !== 'false') throw new Error('page can reach the panel shadow root');
+  if (via === 'panel' && (await evalIn(pS, `String(!!document.getElementById('__wikify_launcher__')?.shadowRoot)`)) !== 'false') throw new Error('page can reach the panel shadow root');
   const before = new Set((await targets()).map((t) => t.targetId));
   await call('DOM.setFileInputFiles', { files: [pdf], backendNodeId: input.backendNodeId }, pS);
   let viewer = null;
   for (let i = 0; i < 80 && !viewer; i++) { viewer = (await targets()).find((t) => t.type === 'page' && t.url.includes('viewer.html') && !before.has(t.targetId)); if (!viewer) await sleep(250); }
   if (!viewer) throw new Error('viewer tab never opened');
-  if ((await evalIn(pS, `String(!document.getElementById('__wikify_launcher__'))`)) !== 'true') throw new Error('panel stayed open');
+  if (via === 'panel' && (await evalIn(pS, `String(!document.getElementById('__wikify_launcher__'))`)) !== 'true') throw new Error('panel stayed open');
+  if (via === 'popup' && (await targets()).some((t) => t.targetId === targetId)) throw new Error('popup stayed open');
   const vS = await attach(viewer.targetId);
   for (let i = 0; i < 400; i++) {
     const o = JSON.parse(await evalIn(vS, `JSON.stringify({ reading: document.body.classList.contains('reading'), title: document.title, status: document.getElementById('statusText')?.textContent || '' })`));
@@ -139,6 +145,7 @@ async function uploadThroughPanel(pdf, expectTitle, label) {
 try {
   await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF');
   await uploadThroughPanel(scanPdf, 'Scanned Field Memo', 'scanned PDF (OCR in the extension)');
+  await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF from the toolbar popup', 'popup');
 } catch (e) {
   console.log('✗', e.message);
   failed = true;

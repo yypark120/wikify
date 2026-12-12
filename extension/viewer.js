@@ -14,7 +14,8 @@ const setTheme = (t) => {
   else document.documentElement.dataset.theme = t;
   document.querySelectorAll('#theme button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
 };
-chrome.storage.local.get({ theme: 'auto' }).then((o) => setTheme(o.theme));
+const viewPrefs = { textSize: 'standard', pageWidth: 'standard' };
+chrome.storage.local.get({ theme: 'auto', textSize: 'standard', pageWidth: 'standard' }).then((o) => { setTheme(o.theme); viewPrefs.textSize = o.textSize; viewPrefs.pageWidth = o.pageWidth; });
 document.querySelectorAll('#theme button').forEach((b) => (b.onclick = () => {
   setTheme(b.dataset.t);
   chrome.storage.local.set({ theme: b.dataset.t });
@@ -140,12 +141,12 @@ async function render(bytes, { fileName, sourceHref }) {
   style.textContent = self.__WIKIFY_CSS;
   const root = self.WikifyCore.build(input, {
     doc: document,
-    theme,
+    prefs: { theme, size: viewPrefs.textSize, width: viewPrefs.pageWidth },
     closeLabel: 'Open another PDF',
     closeTitle: 'Back to the upload screen',
     onClose: showUpload,
     onViewOriginal: sourceHref ? () => window.open(sourceHref, '_blank', 'noopener') : null,
-    onTheme: (t) => { setTheme(t); chrome.storage.local.set({ theme: t }); },
+    onPrefs: (p) => { setTheme(p.theme); Object.assign(viewPrefs, { textSize: p.size, pageWidth: p.width }); chrome.storage.local.set({ theme: p.theme, textSize: p.size, pageWidth: p.width }); },
   });
   shadow.append(style, root);
   $('view').replaceChildren(host);
