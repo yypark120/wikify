@@ -16,3 +16,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:ci
+
+  e2e:
+    # the extension loaded in Chromium: upload a PDF from the toolbar panel, OCR a scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx -y playwright@1 install --with-deps chromium
+      - run: npm run test:e2e

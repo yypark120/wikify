@@ -17,7 +17,7 @@ const ITALIC = /italic|oblique|cmti|-it\b|[-,_]i$|slanted/i;
 // ---------- inline math ----------
 // TeX and Word set math in dedicated fonts (CMMI/CMSY/CMEX, AMS, STIX/Cambria Math, MathPi...).
 // Runs in those fonts, plus the scripts and operators around them, are rebuilt as MathML.
-const MATHFONT = /(^|\+)(pi_?chars|tex_cm_maths|tex_cm_extra|universal-?pi|cmmi|cmsy|cmex|cmmib|cmbsy|msam|msbm|eufm|eusm|eurm|rsfs|lmmath|latinmodern-math|stix.*math|stixgeneral-italic|stixmath|cambria-?math|xits.*math|asana|texgyre\w*-math|newcm\w*math|mtmi|mtsy|mtex|rmtmi|txmi|txsy|txex|pxmi|pxsy|pxex|ntxmi|ntxsy|euclid|mathematicalpi|mathpi|mt-?extra|lucidanewmath|symbolmt|cmmi\d)/i;
+const MATHFONT = /(^|\+|tex-)(matha\d|mathb\d|pi_?chars|tex_cm_maths|tex_cm_extra|universal-?pi|cmmi|cmsy|cmex|cmmib|cmbsy|msam|msbm|eufm|eusm|eurm|rsfs|lmmath|latinmodern-math|stix.*math|stixgeneral-italic|stixmath|cambria-?math|xits.*math|asana|texgyre\w*-math|newcm\w*math|mtmi|mtsy|mtex|rmtmi|txmi|txsy|txex|pxmi|pxsy|pxex|ntxmi|ntxsy|euclid|mathematicalpi|mathpi|mt-?extra|lucidanewmath|symbolmt|cmmi\d)/i;
 // Greek fonts with no Unicode map deliver the Symbol-font letters ("s" for σ): decode those
 const GREEKFONT = /(^|\+)(symbol(?!mt)|pi_?chars|mathpi|universal-?pi|euclid-?symbol|psymbol|greek|grec)/i;
 const SYMBOL_ENC = { a: 'α', b: 'β', c: 'χ', d: 'δ', e: 'ε', f: 'φ', g: 'γ', h: 'η', i: 'ι', j: 'ϕ', k: 'κ', l: 'λ', m: 'μ', n: 'ν', o: 'ο', p: 'π', q: 'θ', r: 'ρ', s: 'σ', t: 'τ', u: 'υ', v: 'ϖ', w: 'ω', x: 'ξ', y: 'ψ', z: 'ζ',
@@ -27,7 +27,11 @@ const CMSY_SHIFT = { 'ð': '(', 'Þ': ')', '¼': '=', 'þ': '+', 'À': '−', '\
 const CMEXFONT = /tex_cm_maths_extension|^(\w+\+)?cmex/i;
 const CMEX_ENC = { P: '∑', X: '∑', Q: '∏', Y: '∏', R: '∫', Z: '∫', S: '∮', '[': '⋃', T: '⋃', '\\': '⋂', U: '⋂', '`': '∐', a: '∐', p: '√', q: '√', r: '√', s: '√' };
 const CMSYFONT = /tex_cm_maths_symbols|^(\w+\+)?cmsy/i;
-const symbolDecode = (str, font) => (font && CMEXFONT.test(font) && /^\s*[PQRSTUXYZ\\[`apqrs]\s*$/.test(str) ? str.replace(/\S/, (c) => CMEX_ENC[c]) : font && CMSYFONT.test(font) && /[ðÞ¼þÀÃÁ½\u0000-\u0019]/.test(str) ? str.replace(/[ðÞ¼þÀÃÁ½\u0000-\u0019]/g, (c) => CMSY_SHIFT[c] || c) : symbolDecodeGreek(str, font));
+// mathabx's matha font (TeX-matha10) comes through with its own code points: '“' is =, '`' is +.
+// Only these two are confirmed (NBER's regression equation); anything else still falls back to an image.
+const MATHAFONT = /(^|\+|-)matha\d*$/i;
+const MATHA_ENC = { '“': '=', '`': '+' };
+const symbolDecode = (str, font) => (font && MATHAFONT.test(font) && /[“`]/.test(str) ? str.replace(/[“`]/g, (c) => MATHA_ENC[c]) : font && CMEXFONT.test(font) && /^\s*[PQRSTUXYZ\\[`apqrs]\s*$/.test(str) ? str.replace(/\S/, (c) => CMEX_ENC[c]) : font && CMSYFONT.test(font) && /[ðÞ¼þÀÃÁ½\u0000-\u0019]/.test(str) ? str.replace(/[ðÞ¼þÀÃÁ½\u0000-\u0019]/g, (c) => CMSY_SHIFT[c] || c) : symbolDecodeGreek(str, font));
 const symbolDecodeGreek = (str, font) => (font && GREEKFONT.test(font) && /^\s*[A-Za-z]{1,4}\s*$/.test(str) ? str.replace(/[A-Za-z]/g, (c) => SYMBOL_ENC[c] || c) : str);
 const BBFONT = /msbm|bbold|dsrom|doublestruck/i;
 const MATH_FUNCS = /^(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|det|dim|ker|deg|gcd|arg|min|max|sup|inf|lim|argmax|argmin|softmax|sigmoid|tr|diag|rank|sgn|var|cov|mod|Pr|Concat|MultiHead|Attention|FFN|LayerNorm|ReLU|relu|head)$/;
@@ -458,7 +462,8 @@ function findFigures(boxes, lines, pw, ph) {
     }
     if (got.length < 4) continue;
     const rows = new Map();
-    for (const l of got) { const k = Math.round(l.y / 2); rows.set(k, (rows.get(k) || 0) + 1); }
+    // cells per row: separate text lines, or (OCR, one line per row) runs split at column gaps
+    for (const l of got) { const k = Math.round(l.y / 2); rows.set(k, (rows.get(k) || 0) + Math.max(1, lineSegments([l]).length)); }
     const multi = [...rows.values()].filter((n) => n >= 2).length;
     if (multi < 2 || multi < rows.size * 0.4) continue;
     const box = { x0: Math.min(...got.map((l) => l.x0)) - 3, x1: Math.max(...got.map((l) => l.x1)) + 3,
@@ -568,7 +573,8 @@ function findFigures(boxes, lines, pw, ph) {
     if (f.img) continue;
     const inner = lines.filter((l) => l.inFig && !l.capLine && (l.x0 + l.x1) / 2 > f.x0 - 2 && (l.x0 + l.x1) / 2 < f.x1 + 2 && l.y > f.y0 - 2 && l.y < f.y1 + 2);
     try {
-      const res = textTable(inner);
+      const rules = boxes.filter((b) => b.y1 - b.y0 <= 1.6 && b.x1 - b.x0 >= (f.x1 - f.x0) * 0.5 && b.x0 >= f.x0 - 4 && b.x1 <= f.x1 + 4 && b.y0 >= f.y0 - 4 && b.y1 <= f.y1 + 4);
+      const res = textTable(inner) || (rules.length >= 4 ? ruledTable(inner, rules, f) : null);
       if (res) { f.tableHtml = res.html; f.tableNote = res.note; }
     } catch (_) { f.tableHtml = null; }
   }
@@ -596,36 +602,76 @@ function findFigures(boxes, lines, pw, ph) {
       else l.inCallout = true;
     });
   });
+  // unboxed sidebars: a narrow run of smaller type set beside running body text, which goes on
+  // both above and below it (a footnote at the foot of one column has nothing below it)
+  {
+    const cand = lines.filter((l) => !l.inFig && !l.sidebar && !l.inCallout && l.size < bodySize * 0.92 && l.size > bodySize * 0.6 &&
+      words(l.text) >= 2 && !CAPTION.test(l.text) && !SOURCE.test(l.text)).sort((a, b) => b.y - a.y);
+    const taken = new Set();
+    let sid = mergedBoxes.length;
+    for (const seed of cand) {
+      if (taken.has(seed)) continue;
+      const grp = [seed];
+      for (const l of cand) {
+        const last = grp[grp.length - 1];
+        if (l === seed || taken.has(l) || l.y >= last.y) continue;
+        if (Math.abs(l.x0 - seed.x0) < 3 && last.y - l.y <= l.size * 1.8 && Math.abs(l.size - seed.size) < 0.5) grp.push(l);
+      }
+      if (grp.length < 4) continue;
+      // walk up the run: the rest of a caption set beside its figure ("Figure 3. Example ...") is not a sidebar
+      let lead = null, capAbove = false;
+      for (let cur = seed; ;) {
+        const up = lines.find((l) => l !== cur && Math.abs(l.x0 - seed.x0) < 3 && l.y > cur.y && l.y - cur.y <= cur.size * 2);
+        if (!up || up.size > seed.size * 1.6) break;
+        if (CAPTION.test(up.text) || up.inFig) { capAbove = true; break; }
+        lead = up; cur = up;
+      }
+      if (capAbove) continue;
+      const gx0 = Math.min(...grp.map((l) => l.x0)), gx1 = Math.max(...grp.map((l) => l.x1));
+      if (gx1 - gx0 > pw * 0.42) continue;
+      const top = grp[0].y + grp[0].size, bot = grp[grp.length - 1].y;
+      // body text to its left: a run in the left margin column (PLOS) is part of the reading flow
+      const beside = lines.filter((l) => !l.inFig && Math.abs(l.size - bodySize) < 0.6 && l.x1 < gx0 - 4 && words(l.text) >= 4);
+      const along = beside.filter((l) => l.y <= top && l.y >= bot).length;
+      const above = beside.some((l) => l.y > top + bodySize * 0.5);
+      const below = beside.some((l) => l.y < bot - bodySize * 1.2);
+      if (along < 3 || !above || !below) continue;
+      sid++;
+      grp.forEach((l) => { l.sidebar = sid; taken.add(l); });
+      // lines above the run in the same column (its title, a first line in other type) belong to it
+      for (let cur = grp[0]; ;) {
+        const up = lines.find((l) => !l.inFig && !l.sidebar && Math.abs(l.x0 - gx0) < 3 && l.y > cur.y && l.y - cur.y < Math.max(l.size, cur.size) * 2.4 && l.text.length < 90);
+        if (!up) break;
+        up.sidebar = sid; cur = up;
+      }
+    }
+  }
   return kept.filter((f) => f.y1 - f.y0 >= 20 && !eqs.some((e) => overlaps(e, f) && f.area < (e.x1 - e.x0) * (e.y1 - e.y0) * 4)).concat(eqs);
 }
 
-// Positioned text lines -> { html, note } for <table>, or null when they do not form a clean grid.
-function textTable(ls) {
-  if (ls.length < 6) return null;
-  ls = ls.slice().sort((a, b) => b.y - a.y || a.x0 - b.x0);
-  // strip trailing Source:/Note: block inside a boxed exhibit so it becomes a table note, not broken rows
-  let noteLines = [];
-  const srcIdx = ls.findIndex((l, i) => i >= 3 && SOURCE.test(l.text));
-  if (srcIdx !== -1) { noteLines = ls.slice(srcIdx); ls = ls.slice(0, srcIdx); }
-  if (ls.length < 6) return null;
-  if (ls.some((l) => /[⎡⎣⎤⎦]/.test(l.text))) return null; // multi-row bracket diagrams stay images
-
-  const cellHtml = (parts, line) => {
-    const plain = (q) => {
-      const s = esc(q.str);
-      if ((q.sup || q.sub) && q.str.trim() && q.str.trim().length <= 12) return `<${q.sup ? 'sup' : 'sub'}>${esc(q.str.trim())}</${q.sup ? 'sup' : 'sub'}>`;
-      if (q.italic && !q.bold && q.str.trim().length > 1) return `<i>${s}</i>`;
-      return s;
-    };
-    return (partsToMathHtml(parts, plain, line) ?? parts.map(plain).join(''))
-      .replace(/<\/i><i>/g, '').replace(/<\/(sub|sup)>\s*<\1>/g, '').replace(/\s+/g, ' ').trim();
+function tableCellHtml(parts, line) {
+  // math markup only earns its place with scripts; "7×7, 64" stays plain text
+  const scripted = parts.some((q) => (q.sup || q.sub) && q.str.trim());
+  const plain = (q) => {
+    const s = esc(q.str);
+    if ((q.sup || q.sub) && q.str.trim() && q.str.trim().length <= 12) return `<${q.sup ? 'sup' : 'sub'}>${esc(q.str.trim())}</${q.sup ? 'sup' : 'sub'}>`;
+    if (q.italic && !q.bold && q.str.trim().length > 1) return `<i>${s}</i>`;
+    return s;
   };
+  return ((scripted ? partsToMathHtml(parts, plain, line) : null) ?? parts.map(plain).join(''))
+    .replace(/<\/i><i>/g, '').replace(/<\/(sub|sup)>\s*<\1>/g, '').replace(/\s+/g, ' ').trim();
+}
 
-  // cells: split each line where its glyph runs leave a wide gap; tiny scripts stay attached
+// Bracket pieces drawn as glyphs (⎡ ⎣ ⋃, private-use extension glyphs) around stacked cell blocks.
+const BRACKET_GLYPH = /^[\s\[\]⎡⎢⎣⎤⎥⎦⋃\uE000-\uF8FF]*$/;
+
+// Glyph runs of one line split into cells wherever they leave a wide gap.
+function lineSegments(ls, dropBrackets = false) {
   const segs = [];
   for (const l of ls) {
     let cur = null;
     for (const q of l.parts) {
+      if (dropBrackets && q.str.trim() && BRACKET_GLYPH.test(q.str)) continue;
       if (q.x == null) { if (cur) { cur.str += q.str; cur.parts.push(q); } continue; }
       const tinyScript = (q.sup || q.sub) && q.str.trim().length <= 4 && cur && q.x - cur.x1 < l.size * 1.8;
       if (cur && !tinyScript && q.x - cur.x1 > Math.max(q.size, l.size) * 0.55) { segs.push(cur); cur = null; }
@@ -636,7 +682,107 @@ function textTable(ls) {
     if (cur) segs.push(cur);
   }
   segs.forEach((g) => { g.str = squash(g.str); });
-  const cells = segs.filter((g) => g.str);
+  return segs.filter((g) => g.str);
+}
+
+
+// A ruled table whose cells hold stacked blocks (ResNet's architecture table): rows are
+// the bands between full-width rules, a partial rule splits a row into sub-rows (the
+// label cells left of it get a rowspan), and columns come from the header row.
+function ruledTable(ls, rules, box) {
+  const W = box.x1 - box.x0;
+  const full = rules.filter((r) => r.x0 <= box.x0 + W * 0.12).map((r) => (r.y0 + r.y1) / 2).sort((a, b) => b - a);
+  const partial = rules.filter((r) => r.x0 > box.x0 + W * 0.12).map((r) => ({ y: (r.y0 + r.y1) / 2, x0: r.x0 }));
+  if (full.length < 4) return null;
+  const segs = lineSegments(ls, true).filter((g) => !BRACKET_GLYPH.test(g.str));
+  // header: everything above the first rule under the top of the text
+  const top = Math.max(...segs.map((g) => g.y));
+  const headRule = full.find((y) => y < top);
+  if (headRule == null) return null;
+  const head = segs.filter((g) => g.y > headRule).sort((a, b) => a.x0 - b.x0);
+  if (head.length < 3) return null;
+  const cx = (g) => (g.x0 + g.x1) / 2;
+  const centers = head.map(cx);
+  const colOf = (x) => { let k = 0; centers.forEach((c, i) => { if (Math.abs(c - x) < Math.abs(centers[k] - x)) k = i; }); return k; };
+  // row bands between consecutive full rules below the header
+  const ys = full.filter((y) => y <= headRule);
+  const bands = [];
+  for (let i = 0; i < ys.length; i++) {
+    const hi = ys[i], lo = i + 1 < ys.length ? ys[i + 1] : -Infinity;
+    const inBand = segs.filter((g) => g.y < hi && g.y > lo);
+    if (inBand.length) bands.push({ hi, lo, segs: inBand });
+  }
+  if (bands.length < 3) return null;
+  const nCols = head.length;
+  const blockHtml = (gs) => {
+    const mult = gs.filter((g) => /^[×x]\s*\d+$/.test(g.str));
+    const rest = gs.filter((g) => !mult.includes(g)).sort((a, b) => b.y - a.y || a.x0 - b.x0);
+    const lines = [];
+    for (const g of rest) {
+      const last = lines[lines.length - 1];
+      if (last && Math.abs(last.y - g.y) < g.size * 0.45) last.html += ' ' + tableCellHtml(g.parts, g.line);
+      else lines.push({ y: g.y, html: tableCellHtml(g.parts, g.line) });
+    }
+    const body = lines.map((l) => l.html).join('<br>');
+    if (!mult.length) return body;
+    return `<span data-wk-blk="1">${body}</span> ${mult.map((g) => esc(g.str.replace(/^x/, '×'))).join(' ')}`;
+  };
+  // label columns: left of any partial rule (they span the row's sub-rows); otherwise the first
+  const px = partial.length ? Math.min(...partial.map((p) => p.x0)) : null;
+  const labelCols = Math.max(1, px != null ? centers.filter((c) => c < px).length : 1);
+  const spanFrom = labelCols, spanW = head[nCols - 1].x1 - head[spanFrom].x0, spanMid = (head[spanFrom].x0 + head[nCols - 1].x1) / 2;
+  const rowsHtml = [];
+  let cells = 0;
+  for (const b of bands) {
+    const splits = partial.filter((p) => p.y < b.hi && p.y > b.lo).sort((a, c) => c.y - a.y);
+    const subYs = [b.hi, ...splits.map((p) => p.y), b.lo];
+    const labels = b.segs.filter((g) => colOf(cx(g)) < labelCols);
+    const data = b.segs.filter((g) => colOf(cx(g)) >= labelCols);
+    for (let si = 0; si < subYs.length - 1; si++) {
+      const sub = data.filter((g) => g.y < subYs[si] && g.y > subYs[si + 1]);
+      const byCol = Array.from({ length: nCols }, () => []);
+      if (si === 0) labels.forEach((g) => byCol[colOf(cx(g))].push(g));
+      sub.forEach((g) => byCol[colOf(cx(g))].push(g));
+      let html = '';
+      if (si === 0) for (let k = 0; k < labelCols; k++) {
+        html += `<td${subYs.length > 2 ? ` rowspan="${subYs.length - 1}"` : ''}>${blockHtml(byCol[k])}</td>`;
+        if (byCol[k].length) cells++;
+      }
+      // one lone entry centred across the data columns spans them all
+      const used = byCol.slice(labelCols).filter((gs) => gs.length);
+      if (used.length === 1 && nCols - spanFrom >= 2) {
+        const g = used[0];
+        const mid = (Math.min(...g.map((q) => q.x0)) + Math.max(...g.map((q) => q.x1))) / 2;
+        if (Math.abs(mid - spanMid) < spanW * 0.12) {
+          html += `<td colspan="${nCols - spanFrom}" data-wk-center="1">${blockHtml(g)}</td>`;
+          rowsHtml.push(`<tr>${html}</tr>`); cells++;
+          continue;
+        }
+      }
+      for (let k = labelCols; k < nCols; k++) { html += `<td>${blockHtml(byCol[k])}</td>`; if (byCol[k].length) cells++; }
+      rowsHtml.push(`<tr>${html}</tr>`);
+    }
+  }
+  if (cells < 6) return null;
+  const headHtml = `<tr>${head.map((g) => `<th>${tableCellHtml(g.parts, g.line)}</th>`).join('')}</tr>`;
+  return { html: `<thead>${headHtml}</thead><tbody>${rowsHtml.join('')}</tbody>`, note: '' };
+}
+
+// Positioned text lines -> { html, note } for <table>, or null when they do not form a clean grid.
+function textTable(ls) {
+  if (ls.length < 6 && lineSegments(ls).length < 6) return null; // OCR rows come as one line each
+  ls = ls.slice().sort((a, b) => b.y - a.y || a.x0 - b.x0);
+  // strip trailing Source:/Note: block inside a boxed exhibit so it becomes a table note, not broken rows
+  let noteLines = [];
+  const srcIdx = ls.findIndex((l, i) => i >= 3 && SOURCE.test(l.text));
+  if (srcIdx !== -1) { noteLines = ls.slice(srcIdx); ls = ls.slice(0, srcIdx); }
+  if (ls.length < 6 && lineSegments(ls).length < 6) return null;
+  if (ls.some((l) => /[⎡⎣⎤⎦]/.test(l.text))) return null; // multi-row bracket diagrams stay images
+
+  const cellHtml = tableCellHtml;
+
+  // cells: split each line where its glyph runs leave a wide gap; tiny scripts stay attached
+  const cells = lineSegments(ls);
   if (cells.length < 6) return null;
   // rows by baseline
   cells.sort((a, b) => b.y - a.y || a.x0 - b.x0);
@@ -693,8 +839,8 @@ function textTable(ls) {
     for (const g of r.cells) {
       const [a, b] = colOf(g);
       const html = cellHtml(g.parts, g.line);
-      if (out[a]) { out[a].str += ' ' + g.str; out[a].html += ' ' + html; continue; }
-      out[a] = { str: g.str, html, span: b - a + 1, bold: g.bold };
+      if (out[a]) { out[a].str += ' ' + g.str; out[a].html += ' ' + html; out[a].x0 = Math.min(out[a].x0, g.x0); out[a].x1 = Math.max(out[a].x1, g.x1); continue; }
+      out[a] = { str: g.str, html, span: b - a + 1, bold: g.bold, x0: g.x0, x1: g.x1 };
       for (let k = a + 1; k <= b; k++) out[k] = out[k] || { skip: true };
     }
     return { y: r.y, size: r.size, cells: out };
@@ -704,9 +850,11 @@ function textTable(ls) {
   for (const r of grid) {
     const prev = merged[merged.length - 1];
     const filled = r.cells.filter((c) => c && !c.skip).length;
-    if (prev && !r.cells[0] && prev.y - r.y < r.size * 1.45 && filled <= Math.ceil(bands.length * 0.6) &&
+    // measured from the last line folded in, so a cell wrapping onto three or more lines stays whole
+    if (prev && !r.cells[0] && (prev.lastY ?? prev.y) - r.y < r.size * 1.45 && filled <= Math.ceil(bands.length * 0.6) &&
         r.cells.every((c, i) => !c || c.skip || prev.cells[i] && !prev.cells[i].skip && !/^[-−–+]?[\d.,%$€£()]+$/.test(c.str))) {
-      r.cells.forEach((c, i) => { if (c && !c.skip) { prev.cells[i].str += ' ' + c.str; prev.cells[i].html += ' ' + c.html; } });
+      r.cells.forEach((c, i) => { if (c && !c.skip) { const j = /[A-Za-z]-$/.test(prev.cells[i].str) ? '' : ' '; prev.cells[i].str += j + c.str; prev.cells[i].html += j + c.html; } });
+      prev.lastY = r.y;
     } else merged.push(r);
   }
   grid = merged;
@@ -760,10 +908,113 @@ function textTable(ls) {
   let head = grid.findIndex((r) => r.cells.filter(numeric).length >= Math.max(1, r.cells.filter((c) => c && !c.skip).length * 0.45));
   if (head <= 0) head = 1;
   if (head > 3) head = 1;
+  // header rows: text wrapped onto a second line folds into the cell below it; a row further
+  // up with fewer cells is a group header ("Storage amount" over Free | First paid tier)
+  for (let i = head - 2; i >= 0; i--) {
+    const up = grid[i], lo = grid[i + 1];
+    const live = (r) => r.cells.map((c, k) => [k, c]).filter(([, c]) => c && !c.skip);
+    const upCells = live(up), loCells = live(lo);
+    // (two header rows that each carry a row label, like "training data" / "test data", stay apart)
+    if (up.y - lo.y <= up.size * 1.6 && !(up.cells[0] && !up.cells[0].skip && lo.cells[0] && !lo.cells[0].skip)) {
+      for (const [k, c] of upCells) {
+        const d = lo.cells[k];
+        if (d && !d.skip && c.span === 1 && d.span === 1) { d.str = c.str + ' ' + d.str; d.html = c.html + ' ' + d.html; d.x0 = Math.min(d.x0 ?? c.x0, c.x0); d.x1 = Math.max(d.x1 ?? c.x1, c.x1); up.cells[k] = null; }
+        else if (!d && c.span === 1) { lo.cells[k] = c; up.cells[k] = null; }
+      }
+      if (live(up).length === 0) { grid.splice(i, 1); head--; }
+    } else if (upCells.length < loCells.length) {
+      for (const [k, c] of upCells) {
+        if (c.span > 1 || c.x0 == null) continue;
+        const mid = (c.x0 + c.x1) / 2;
+        let best = null;
+        for (let a = Math.max(0, k - 2); a <= k; a++) for (let b = k; b <= Math.min(lo.cells.length - 1, k + 2); b++) {
+          const xs = lo.cells.slice(a, b + 1).filter((d) => d && !d.skip && d.x0 != null);
+          if (xs.length !== b - a + 1) continue;
+          const x0 = Math.min(...xs.map((d) => d.x0)), x1 = Math.max(...xs.map((d) => d.x1));
+          if (c.x1 < x0 || c.x0 > x1) continue;
+          const diff = Math.abs((x0 + x1) / 2 - mid);
+          if (!best || diff < best.diff - 0.5) best = { a, b, diff };
+        }
+        if (!best || best.b === best.a) continue;
+        if (upCells.some(([j]) => j !== k && j >= best.a && j <= best.b)) continue;
+        up.cells[k] = null;
+        up.cells[best.a] = c;
+        c.span = best.b - best.a + 1;
+        for (let j = best.a + 1; j <= best.b; j++) up.cells[j] = { skip: true };
+      }
+    }
+  }
   const tr = (r, th) => `<tr>${r.cells.map((c) => (c && c.skip ? '' : `<${th ? 'th' : 'td'}${c && c.span > 1 ? ` colspan="${c.span}"` : ''}>${c ? c.html : ''}</${th ? 'th' : 'td'}>`)).join('')}</tr>`;
   const html = `<thead>${grid.slice(0, head).map((r) => tr(r, true)).join('')}</thead><tbody>${grid.slice(head).map((r) => tr(r, false)).join('')}</tbody>`;
   const note = noteLines.length ? noteLines.map((l) => esc(l.text)).join(' ') : '';
   return { html, note };
+}
+
+// A scanned page has no drawing operators, so its rules and pictures are found in the image:
+// long thin dark runs are rules (for tables), and ink no recognised word covers, grouped into
+// regions, is a picture. Returns boxes in PDF points, shaped like paintedBoxes() output.
+function scanBoxes(canvas, ocrLines, scale, pw, ph) {
+  const W = canvas.width, H = canvas.height;
+  const px = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+  const lum = (i) => (px[i] * 299 + px[i + 1] * 587 + px[i + 2] * 114) / 1000;
+  const out = [];
+  // rules: a row with a dark run of a quarter of the page or more
+  const ruleRows = new Uint8Array(H);
+  const runs = [];
+  for (let y = 0; y < H; y++) {
+    let start = -1, best = null;
+    for (let x = 0; x <= W; x++) {
+      const dark = x < W && lum((y * W + x) * 4) < 140;
+      if (dark && start < 0) start = x;
+      if (!dark && start >= 0) { if (!best || x - start > best[1] - best[0]) best = [start, x]; start = -1; }
+    }
+    if (best && best[1] - best[0] >= W * 0.25) { ruleRows[y] = 1; runs.push({ y, x0: best[0], x1: best[1] }); }
+  }
+  for (let i = 0; i < runs.length;) {
+    let j = i;
+    while (j + 1 < runs.length && runs[j + 1].y === runs[j].y + 1) j++;
+    if (j - i < 6) { // thin: a rule, not a filled block
+      const x0 = Math.min(...runs.slice(i, j + 1).map((r) => r.x0)), x1 = Math.max(...runs.slice(i, j + 1).map((r) => r.x1));
+      out.push({ x0: x0 / scale, x1: x1 / scale, y0: ph - (runs[j].y + 1) / scale, y1: ph - runs[i].y / scale });
+    } else for (let k = i; k <= j; k++) ruleRows[runs[k].y] = 0;
+    i = j + 1;
+  }
+  // pictures: ink cells left after masking out words and rules
+  const C = 6, gw = Math.ceil(W / C), gh = Math.ceil(H / C);
+  const ink = new Uint8Array(gw * gh);
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    let dark = 0, mid = 0, n = 0;
+    for (let y = gy * C; y < Math.min(H, gy * C + C); y++) {
+      if (ruleRows[y]) continue;
+      for (let x = gx * C; x < Math.min(W, gx * C + C); x++) { const v = lum((y * W + x) * 4); n++; if (v < 160) dark++; else if (v < 235) mid++; }
+    }
+    if (n && (dark / n > 0.05 || (dark + mid) / n > 0.3)) ink[gy * gw + gx] = 1;
+  }
+  for (const l of ocrLines) for (const w of (l.words && l.words.length ? l.words : [l])) {
+    const pad = 3;
+    for (let gy = Math.max(0, Math.floor((w.y0 - pad) / C)); gy <= Math.min(gh - 1, Math.floor((w.y1 + pad) / C)); gy++)
+      for (let gx = Math.max(0, Math.floor((w.x0 - pad) / C)); gx <= Math.min(gw - 1, Math.floor((w.x1 + pad) / C)); gx++) ink[gy * gw + gx] = 0;
+  }
+  const seen = new Uint8Array(gw * gh);
+  for (let s = 0; s < ink.length; s++) {
+    if (!ink[s] || seen[s]) continue;
+    let x0 = gw, y0 = gh, x1 = 0, y1 = 0, count = 0;
+    const stack = [s]; seen[s] = 1;
+    while (stack.length) {
+      const c = stack.pop(), cx = c % gw, cy = (c - cx) / gw;
+      count++; x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); y0 = Math.min(y0, cy); y1 = Math.max(y1, cy);
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { // bridge small gaps (chart bars, axis ticks)
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+        const k = ny * gw + nx;
+        if (ink[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw * C < W * 0.1 || bh * C < H * 0.05 || count < bw * bh * 0.08) continue;
+    out.push({ x0: (x0 * C) / scale, x1: ((x1 + 1) * C) / scale, y0: ph - ((y1 + 1) * C) / scale, y1: ph - (y0 * C) / scale, img: true });
+  }
+  return out;
 }
 
 async function renderFigures(page, figs, makeCanvas) {
@@ -788,6 +1039,25 @@ async function renderFigures(page, figs, makeCanvas) {
   }
 }
 
+// Some PDFs map capital glyphs to lowercase in their ToUnicode table ("Federal reserve", "u.S."),
+// which shows up as a lone lowercase letter item that is as wide as a capital. Per letter, the
+// cut-off sits between the widest lowercase and the narrowest capital of Helvetica and Times (em).
+const CAP_CUT = { a: 0.61, b: 0.61, c: 0.53, d: 0.64, g: 0.64, h: 0.64, k: 0.53, n: 0.64, o: 0.64, q: 0.64, r: 0.5, u: 0.64, v: 0.53, x: 0.53, y: 0.53, z: 0.53, w: 0.83, f: 0.44, t: 0.44, l: 0.42 };
+function fixMappedCapitals(items) {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it || it.str.length !== 1 || !(it.str in CAP_CUT)) continue;
+    const size = Math.hypot(it.transform[0], it.transform[1]) || it.height;
+    if (!size || it.width / size < CAP_CUT[it.str]) continue;
+    const next = items[i + 1], prev = items[i - 1];
+    const x1 = it.transform[4] + it.width;
+    // the word goes on right after it ("r" + "eserve", "u" + ".S.") and starts after a space
+    if (!next || !/^[a-z.’']/.test(next.str) || Math.abs(next.transform[4] - x1) > size * 0.15 || Math.abs(next.transform[5] - it.transform[5]) > 0.5) continue;
+    if (prev && prev.str && !/\s$/.test(prev.str) && Math.abs(prev.transform[5] - it.transform[5]) < 0.5 && prev.transform[4] + prev.width > it.transform[4] - size * 0.1) continue;
+    it.str = it.str.toUpperCase();
+  }
+}
+
 export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', onProgress, makeCanvas, standardFontDataUrl, ocr } = {}) {
   const pdf = await pdfjs.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, standardFontDataUrl }).promise;
   const meta = await pdf.getMetadata().catch(() => ({}));
@@ -803,6 +1073,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     const page = await pdf.getPage(p);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
+    fixMappedCapitals(tc.items);
     const fonts = {};
     let opList = null;
     if (p <= 60 || makeCanvas) {
@@ -936,18 +1207,31 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport: vp, annotationMode: 0 }).promise;
       page.cleanup();
-      const ocrLines = await ocr(canvas, p, numPages);
+      const ocrLines = (await ocr(canvas, p, numPages)) || [];
       const pw = vp.width / scale, ph = vp.height / scale;
-      pg.figs = []; // scanned page image itself is not an embedded figure
-      pg.lines = (ocrLines || []).map((it) => {
+      const lines = ocrLines.map((it) => {
         const text = squash(it.text);
         const x0 = it.x0 / scale, x1 = it.x1 / scale;
         const y = ph - it.y1 / scale;
         const size = Math.min(48, Math.max(6, (it.y1 - it.y0) / scale));
         const bold = !!it.bold, italic = !!it.italic;
-        return { page: p, pw, ph, x0, x1, y, size, bold, italic, width: x1 - x0, text,
-          parts: [{ str: text, size, bold, italic, sup: false, sub: false, x: x0, w: x1 - x0, y, font: '' }] };
+        // one part per recognised word, so table cells can be split at column gaps
+        const ws = (it.words || []).filter((w) => squash(w.text));
+        const parts = ws.length ? ws.map((w, i) => ({ str: squash(w.text) + (i < ws.length - 1 ? ' ' : ''), size, bold, italic, sup: false, sub: false, x: w.x0 / scale, w: (w.x1 - w.x0) / scale, y, font: '' }))
+          : [{ str: text, size, bold, italic, sup: false, sub: false, x: x0, w: x1 - x0, y, font: '' }];
+        return { page: p, pw, ph, x0, x1, y, size, bold, italic, width: x1 - x0, text, parts };
       }).filter((l) => l.text);
+      // the scan itself is not a figure; pictures and tables on it are
+      let figs = [];
+      try {
+        const sb = scanBoxes(canvas, ocrLines, scale, pw, ph);
+        figs = findFigures(sb, lines, pw, ph).map((f) => ({ ...f, page: p, pw, ph }));
+      } catch (_) { figs = []; lines.forEach((l) => { l.inFig = false; l.sidebar = 0; }); }
+      const sbMap = new Map();
+      for (const l of lines) if (!l.inFig && l.sidebar) { if (!sbMap.has(l.sidebar)) sbMap.set(l.sidebar, []); sbMap.get(l.sidebar).push(l); }
+      pg.figs = figs;
+      pg.sidebars = [...sbMap.values()];
+      pg.lines = lines.filter((l) => !l.inFig && !l.sidebar);
     }
     all = pages.flatMap((pg) => pg.lines);
     if (!all.length) throw new Error('Could not recognize text from this scanned PDF.');

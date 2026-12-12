@@ -286,7 +286,7 @@ self.WikifyCore = (() => {
     })();
 
     // ---------- sanitize attributes ----------
-    const ALLOWED = { A: ['href'], IMG: ['src', 'alt', 'data-wk-wide', 'data-wk-math'], P: ['data-wk-eq'], DIV: ['data-wk-eq'], SPAN: ['data-wk-eqno'], TD: ['colspan', 'rowspan'], TH: ['colspan', 'rowspan'],
+    const ALLOWED = { A: ['href'], IMG: ['src', 'alt', 'data-wk-wide', 'data-wk-math'], P: ['data-wk-eq'], DIV: ['data-wk-eq'], SPAN: ['data-wk-eqno', 'data-wk-blk'], TD: ['colspan', 'rowspan', 'data-wk-center'], TH: ['colspan', 'rowspan'],
       OL: ['start', 'reversed', 'type'], LI: ['value'] };
     content.querySelectorAll('*').forEach((n) => {
       if (n.namespaceURI === MATHML) {

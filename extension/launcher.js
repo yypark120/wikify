@@ -54,6 +54,26 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
   };
   const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ error: String(e) }));
 
+  // Extension messages are JSON, so the file goes to the background in base64 chunks.
+  const MAX_UPLOAD = 200 * 2 ** 20;
+  const CHUNK = 4 * 2 ** 20;
+  const b64 = (blob) => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).slice(String(r.result).indexOf(',') + 1));
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(blob);
+  });
+  async function uploadPdf(file, progress) {
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const n = Math.max(1, Math.ceil(file.size / CHUNK));
+    for (let i = 0; i < n; i++) {
+      const r = await send({ type: 'upload-chunk', id, i, data: await b64(file.slice(i * CHUNK, (i + 1) * CHUNK)) });
+      if (!r || !r.ok) return r;
+      progress((i + 1) / n);
+    }
+    return send({ type: 'upload-open', id, n, name: file.name, size: file.size });
+  }
+
   let L = null;
   let theme = 'auto';
   const isDark = () => theme === 'dark' || (theme === 'auto' && pageIsDark());
@@ -71,7 +91,7 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
     const version = chrome.runtime.getManifest().version;
     const host = document.createElement('div');
     host.id = '__wikify_launcher__';
-    const sh = host.attachShadow({ mode: 'open' });
+    const sh = host.attachShadow({ mode: 'closed' });
     const hostName = location.hostname.replace(/^www\./, '');
     const viewing = !!document.getElementById('__wikify_host__');
     sh.innerHTML = `<style>${CSS}</style><div class="wrap${isDark() ? ' dark' : ''}"><div class="p" role="dialog" aria-label="Wikify">
@@ -80,6 +100,7 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
         <div class="card"><div class="t" title="${esc(document.title)}">${esc(document.title || hostName)}</div><div class="m">${esc(hostName || 'Local file')} · <b>Web page</b></div></div>
         <span class="lab">PDF</span>
         <div class="row"><button class="btn wide up" title="Open a PDF from your computer">Upload PDF…</button></div>
+        <input type="file" class="file" accept="application/pdf,.pdf" hidden>
         <button class="go"><span>${viewing ? 'Back to the page' : 'Convert this page'}</span><kbd>⌥⇧W</kbd></button>
         <div class="card out" hidden></div>
         <div class="lf"><kbd>⌥⇧W</kbd> convert · <kbd>Esc</kbd> back · PDFs stay local</div>
@@ -95,7 +116,7 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
       syncSeg();
     }));
     syncSeg();
-    const msg = (html) => { const o = $('.out'); o.hidden = false; o.innerHTML = html; };
+    const msg = (html, wire) => { const o = $('.out'); o.hidden = false; o.innerHTML = html; if (wire) wire(); };
     $('.x').onclick = close;
     $('.go').onclick = async () => {
       const go = $('.go');
@@ -108,15 +129,34 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
       msg(`Couldn't read this page. <button class="il asPdf">Open it as a PDF</button>`);
       $('.asPdf').onclick = () => { send({ type: 'open-viewer', src: location.href }); close(); };
     };
-    $('.up').onclick = () => { send({ type: 'open-viewer' }); close(); };
-    $('.pv').onclick = $('.up').onclick;
+    // Upload PDF: pick the file here, hand it to the extension, then open the viewer tab.
+    $('.up').onclick = () => $('.file').click();
+    $('.file').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      if (!/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) return msg(`<b>${esc(f.name)}</b> isn't a PDF.`);
+      if (f.size > MAX_UPLOAD) return msg(`<b>${esc(f.name)}</b> is over ${MAX_UPLOAD / 2 ** 20} MB. <button class="il pv2">Open the PDF viewer</button> and drop it there.`, () => ($('.pv2').onclick = $('.pv').onclick));
+      const up = $('.up');
+      up.disabled = true;
+      try {
+        const r = await uploadPdf(f, (pct) => { up.textContent = `Reading ${f.name}… ${Math.round(pct * 100)}%`; });
+        if (r && r.ok) return close();
+        throw new Error((r && r.error) || 'no reply');
+      } catch (err) {
+        up.disabled = false;
+        up.textContent = 'Upload PDF…';
+        msg(`Couldn't hand the file to Wikify (${esc(String(err.message || err))}). <button class="il pv2">Open the PDF viewer</button> and drop it there.`, () => ($('.pv2').onclick = $('.pv').onclick));
+      }
+    };
+    $('.pv').onclick = () => { send({ type: 'open-viewer' }); close(); };
     $('.sc').onclick = () => { send({ type: 'open-shortcuts' }); close(); };
     $('.ab').onclick = () => msg('Wikify extracts the article (Mozilla Readability), strips page furniture, and rebuilds it with an infobox, contents and numbered references. PDFs never leave your computer.');
     const out = (e) => { if (!e.composedPath().includes(host)) close(); };
     const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     document.addEventListener('mousedown', out, true);
     document.addEventListener('keydown', key, true);
-    L = { host, out, key };
+    L = { host, sh, out, key };
     document.documentElement.appendChild(host);
     $('.go').focus({ preventScroll: true });
   }
@@ -125,9 +165,9 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
   chrome.storage.onChanged.addListener((c, area) => {
     if (area !== 'local' || !c.theme || !L) return;
     theme = c.theme.newValue || 'auto';
-    const w = L.host.shadowRoot.querySelector('.wrap');
+    const w = L.sh.querySelector('.wrap');
     if (w) w.classList.toggle('dark', isDark());
-    L.host.shadowRoot.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.t === theme)));
+    L.sh.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.t === theme)));
   });
   window.__wikifyLauncher.toggle();
 })();

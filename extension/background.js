@@ -55,8 +55,50 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+// Uploads from the launcher arrive as base64 chunks; once complete the file is
+// stored in the extension's IndexedDB (shared with viewer.html) and the viewer
+// opens with ?upload=<id>. Keeping it out of memory survives a worker restart.
+const pending = new Map();
+const idb = () => new Promise((res, rej) => {
+  const r = indexedDB.open('wikify', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('uploads');
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function storeUpload(id, rec) {
+  const db = await idb();
+  await new Promise((res, rej) => {
+    const tx = db.transaction('uploads', 'readwrite');
+    const st = tx.objectStore('uploads');
+    // drop leftovers older than a day (a viewer tab that never opened)
+    const cut = Date.now() - 864e5;
+    st.openCursor().onsuccess = (e) => { const c = e.target.result; if (!c) return; if ((c.value.at || 0) < cut) c.delete(); c.continue(); };
+    st.put(rec, id);
+    tx.oncomplete = res;
+    tx.onerror = () => rej(tx.error);
+  });
+  db.close();
+}
+const fromB64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg) return false;
+  if (msg.type === 'upload-chunk' && typeof msg.id === 'string' && typeof msg.data === 'string') {
+    if (!pending.has(msg.id)) pending.set(msg.id, []);
+    pending.get(msg.id)[msg.i] = fromB64(msg.data);
+    reply({ ok: true });
+    return false;
+  }
+  if (msg.type === 'upload-open' && typeof msg.id === 'string') {
+    const parts = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (!parts || parts.length !== msg.n || parts.some((p) => !p)) { reply({ error: 'the file arrived incomplete' }); return false; }
+    const blob = new Blob(parts, { type: 'application/pdf' });
+    storeUpload(msg.id, { blob, name: String(msg.name || 'document.pdf'), at: Date.now() })
+      .then(() => chrome.tabs.create({ url: chrome.runtime.getURL('viewer.html') + '?upload=' + encodeURIComponent(msg.id), index: sender.tab ? sender.tab.index + 1 : undefined }))
+      .then(() => reply({ ok: true }), (e) => reply({ error: String((e && e.message) || e) }));
+    return true;
+  }
   if (msg.type === 'convert') {
     chrome.tabs.get(msg.tabId).then(convertTab).then(reply, (e) => reply({ error: String(e) }));
     return true;

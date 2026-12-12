@@ -196,6 +196,9 @@ a.external::after {
 .wikitable caption { text-align: left; font-size: 92%; line-height: 1.45; margin-bottom: .35em; color: var(--text); }
 .wikitable th, .wikitable td { border: 1px solid var(--border); padding: .2em .5em; vertical-align: top; }
 .wikitable th { background: var(--th); text-align: center; font-weight: 700; }
+.wikitable td[data-wk-center] { text-align: center; }
+/* stacked block drawn between brackets, as in architecture tables: [3×3, 64 / 3×3, 64] ×2 */
+.wikitable [data-wk-blk] { display: inline-block; vertical-align: middle; padding: 0 .35em; border-left: 1px solid currentColor; border-right: 1px solid currentColor; border-radius: 2px; line-height: 1.35; }
 
 /* ---------- infobox & thumbnails ---------- */
 .infobox {

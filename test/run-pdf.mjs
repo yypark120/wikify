@@ -33,7 +33,7 @@ for (const f of files) {
       const out = [];
       for (const blk of data.blocks || []) for (const par of blk.paragraphs || []) for (const ln of par.lines || []) {
         const text = String(ln.text || '').replace(/\s+/g, ' ').trim();
-        if (text && ln.bbox) out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1 });
+        if (text && ln.bbox) out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1, words: (ln.words || []).filter((w) => w.bbox).map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 })) });
       }
       return out;
     };

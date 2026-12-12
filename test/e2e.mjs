@@ -1,0 +1,141 @@
+// End-to-end check in a real browser with the extension loaded: open the toolbar panel on a
+// page, pick a PDF through the panel's file input, and confirm the viewer tab opens and renders
+// it. Runs twice: a text PDF, then a scanned PDF (on-device OCR).
+//
+//   npm run test:e2e                 needs Chrome for Testing or Chromium (branded Chrome
+//   CHROME_PATH=/path/to/chrome ...  ignores --load-extension). Playwright's download is found
+//                                    automatically: npx playwright install chromium
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { buildPdf, pdfText } from './lib/build-pdf.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, '..');
+
+function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const caches = [path.join(os.homedir(), 'Library/Caches/ms-playwright'), path.join(os.homedir(), '.cache/ms-playwright')];
+  for (const c of caches) {
+    if (!fs.existsSync(c)) continue;
+    for (const d of fs.readdirSync(c).filter((n) => /^chromium-\d+$/.test(n)).sort().reverse()) {
+      for (const rel of ['chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+        'chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing', 'chrome-linux/chrome', 'chrome-linux64/chrome']) {
+        const p = path.join(c, d, rel);
+        if (fs.existsSync(p)) return p;
+      }
+    }
+  }
+  return null;
+}
+
+const chrome = findChrome();
+if (!chrome) { console.log(`${process.env.CI ? '✗' : 'skip:'} no Chrome for Testing / Chromium found (set CHROME_PATH or run \`npx playwright install chromium\`)`); process.exit(process.env.CI ? 1 : 0); }
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'wikify-e2e-'));
+// test copy of the extension with host access, so the panel can be injected without a click
+const ext = path.join(work, 'ext');
+fs.cpSync(path.join(root, 'extension'), ext, { recursive: true });
+const man = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
+man.host_permissions = ['<all_urls>'];
+fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify(man));
+
+// inputs: a text PDF and a scanned one
+const textPdf = path.join(work, 'report.pdf');
+let st = pdfText(72, 720, 20, 'F2', 'End To End Report') + pdfText(72, 690, 14, 'F2', '1. Introduction');
+for (let i = 0; i < 12; i++) st += pdfText(72, 660 - i * 14, 10, 'F1', `This paragraph checks that the uploaded file renders in the viewer, line ${i}.`);
+fs.writeFileSync(textPdf, buildPdf([{ stream: st }]));
+const scanPdf = path.join(work, 'scan.pdf');
+{
+  const F = path.join(root, 'node_modules/pdfjs-dist/standard_fonts');
+  GlobalFonts.registerFromPath(path.join(F, 'LiberationSans-Bold.ttf'), 'E2ESans');
+  GlobalFonts.registerFromPath(path.join(F, 'LiberationSans-Regular.ttf'), 'E2ESans');
+  const c = createCanvas(1275, 1650);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 1275, 1650); x.fillStyle = '#000';
+  x.font = 'bold 46px E2ESans'; x.fillText('Scanned Field Memo', 100, 150);
+  x.font = '28px E2ESans';
+  ['The survey team visited every site this quarter and logged', 'conditions in the field notebook for later analysis.'].forEach((t, i) => x.fillText(t, 100, 240 + i * 44));
+  fs.writeFileSync(scanPdf, buildPdf([{ image: { w: 1275, h: 1650, buf: c.toBuffer('image/jpeg', 92) }, stream: 'q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n' }]));
+}
+
+const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><title>Test page</title><article><h1>Hello</h1><p>${'Some text. '.repeat(80)}</p></article>`); });
+await new Promise((r) => srv.listen(0, r));
+const port = srv.address().port;
+const dbgPort = 9300 + Math.floor(Math.random() * 400);
+const ch = spawn(chrome, ['--headless=new', `--remote-debugging-port=${dbgPort}`, `--user-data-dir=${path.join(work, 'profile')}`,
+  `--load-extension=${ext}`, `--disable-extensions-except=${ext}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = false;
+const finish = () => { ch.kill(); srv.close(); fs.rmSync(work, { recursive: true, force: true }); process.exit(failed ? 1 : 0); };
+setTimeout(() => { console.log('✗ timed out'); failed = true; finish(); }, 240000);
+
+let ver;
+for (let i = 0; i < 100 && !ver; i++) { try { ver = await (await fetch(`http://127.0.0.1:${dbgPort}/json/version`)).json(); } catch { await sleep(200); } }
+const ws = new WebSocket(ver.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0;
+const pend = {};
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pend[m.id]) { pend[m.id](m); delete pend[m.id]; } };
+const call = (method, params = {}, sessionId) => new Promise((r) => { pend[++id] = r; ws.send(JSON.stringify({ id, method, params, sessionId })); });
+const attach = async (targetId) => (await call('Target.attachToTarget', { targetId, flatten: true })).result.sessionId;
+const evalIn = async (sid, expression) => {
+  const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sid);
+  return r.result.exceptionDetails ? 'EXC ' + JSON.stringify(r.result.exceptionDetails).slice(0, 300) : r.result.result.value;
+};
+const targets = async () => (await call('Target.getTargets')).result.targetInfos;
+
+let swS = null;
+for (let i = 0; i < 40 && !swS; i++) {
+  for (const t of (await targets()).filter((t) => t.type === 'service_worker')) {
+    const s = await attach(t.targetId);
+    if ((await evalIn(s, 'chrome.runtime.getManifest().name')) === 'Wikify') { swS = s; break; }
+  }
+  if (!swS) await sleep(250);
+}
+if (!swS) { console.log('✗ extension service worker not found'); failed = true; finish(); }
+
+async function uploadThroughPanel(pdf, expectTitle, label) {
+  const { targetId } = (await call('Target.createTarget', { url: `http://localhost:${port}/` })).result;
+  await sleep(1200);
+  const inj = await evalIn(swS, `chrome.tabs.query({url:'http://localhost:${port}/*'}).then((t) => chrome.scripting.executeScript({ target: { tabId: t[t.length - 1].id }, files: ['launcher.js'] })).then(() => 'ok', (e) => String(e))`);
+  if (inj !== 'ok') throw new Error('panel injection: ' + inj);
+  const pS = await attach(targetId);
+  await sleep(400);
+  const doc = (await call('DOM.getDocument', { depth: -1, pierce: true }, pS)).result.root;
+  const find = (n) => { if (n.nodeName === 'INPUT' && (n.attributes || []).includes('file')) return n; for (const c of [...(n.children || []), ...(n.shadowRoots || [])]) { const f = find(c); if (f) return f; } return null; };
+  const input = find(doc);
+  if (!input) throw new Error('no file input in the panel');
+  if ((await evalIn(pS, `String(!!document.getElementById('__wikify_launcher__')?.shadowRoot)`)) !== 'false') throw new Error('page can reach the panel shadow root');
+  const before = new Set((await targets()).map((t) => t.targetId));
+  await call('DOM.setFileInputFiles', { files: [pdf], backendNodeId: input.backendNodeId }, pS);
+  let viewer = null;
+  for (let i = 0; i < 80 && !viewer; i++) { viewer = (await targets()).find((t) => t.type === 'page' && t.url.includes('viewer.html') && !before.has(t.targetId)); if (!viewer) await sleep(250); }
+  if (!viewer) throw new Error('viewer tab never opened');
+  if ((await evalIn(pS, `String(!document.getElementById('__wikify_launcher__'))`)) !== 'true') throw new Error('panel stayed open');
+  const vS = await attach(viewer.targetId);
+  for (let i = 0; i < 400; i++) {
+    const o = JSON.parse(await evalIn(vS, `JSON.stringify({ reading: document.body.classList.contains('reading'), title: document.title, status: document.getElementById('statusText')?.textContent || '' })`));
+    if (o.reading) {
+      if (!o.title.includes(expectTitle)) throw new Error(`viewer title "${o.title}", expected "${expectTitle}"`);
+      console.log(`✓ ${label}: viewer opened after the upload and rendered "${o.title}"`);
+      return;
+    }
+    if (/couldn|no longer|isn't/i.test(o.status)) throw new Error('viewer error: ' + o.status);
+    await sleep(250);
+  }
+  throw new Error('viewer never rendered');
+}
+
+try {
+  await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF');
+  await uploadThroughPanel(scanPdf, 'Scanned Field Memo', 'scanned PDF (OCR in the extension)');
+} catch (e) {
+  console.log('✗', e.message);
+  failed = true;
+}
+finish();

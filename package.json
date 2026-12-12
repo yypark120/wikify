@@ -1,12 +1,13 @@
 {
   "name": "wikify",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Chrome extension that renders articles and PDFs in a Wikipedia-style layout.",
   "scripts": {
     "test": "node test/run.js",
     "test:pdf": "node test/run-pdf.mjs",
-    "test:ci": "node test/ci.mjs"
+    "test:ci": "node test/ci.mjs",
+    "test:e2e": "node test/e2e.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "0.1.100",

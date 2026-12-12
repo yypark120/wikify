@@ -139,6 +139,35 @@ self.WikifyExtract = function WikifyExtract(doc, pageUrl) {
     if ([...n.querySelectorAll('p')].some((p) => squash(p.textContent).length >= 160)) return;
     if (squash(n.textContent).length < 400) n.remove();
   });
+  // Script-drawn chart embeds (Datawrapper, Flourish, Highcharts…) don't survive conversion, so the
+  // title line set above one and the "Source:" line under it would be left as stray text.
+  const CHART_SRC = /datawrapper|dwcdn\.net|flourish|infogram|public\.tableau|plotly|vega|highcharts|chartbeat|e\.infogram/i;
+  const CHART_CLS = /(^|[\s_-])(datawrapper\w*|dataWrapperEmbed\w*|flourish\w*|highcharts\w*|infogram\w*|chart-embed|graphic-embed|vega-embed|plotly\w*|tableau\w*)/i;
+  const chartNodes = new Set();
+  doc.querySelectorAll('iframe, div, figure, section, svg').forEach((n) => {
+    if (n.closest('[data-wk-chart]')) return;
+    const src = n.tagName === 'IFRAME' ? (n.getAttribute('src') || n.getAttribute('data-src') || '') : '';
+    if ((src && CHART_SRC.test(src)) || CHART_CLS.test(n.getAttribute('class') || '') || (n.tagName === 'svg' && /highcharts-root/.test(n.getAttribute('class') || ''))) {
+      if (n.querySelector('img') && !n.querySelector('iframe, svg, canvas')) return; // a chart saved as an image stays a figure
+      let top = n;
+      while (top.parentElement && top.parentElement !== doc.body && squash(top.parentElement.textContent) === squash(top.textContent) && !top.parentElement.matches('article, main')) top = top.parentElement;
+      top.setAttribute('data-wk-chart', '1');
+      chartNodes.add(top);
+    }
+  });
+  const sentenceEnd = /[.!?…]["”’)\]]?$/;
+  for (const c of chartNodes) {
+    const prev = c.previousElementSibling, next = c.nextElementSibling;
+    if (prev && /^(P|H3|H4|H5|H6|DIV|SPAN|STRONG)$/.test(prev.tagName) && !prev.querySelector('a, img, iframe')) {
+      const t = squash(prev.textContent);
+      if (t && t.length <= 100 && !sentenceEnd.test(t) && !/:$/.test(t)) prev.remove();
+    }
+    if (next && /^(P|DIV|SPAN|SMALL)$/.test(next.tagName)) {
+      const t = squash(next.textContent);
+      if (t.length <= 200 && /^(sources?|data|chart|graphic|graph)\s*(:|by\b)/i.test(t)) next.remove();
+    }
+    c.remove();
+  }
   // Inline stock-ticker links ("the Amplify ETF (HACK)") and their watchlist buttons: the
   // ticker links push a paragraph's link density past Readability's cutoff, so keep them as text.
   doc.querySelectorAll('[class*="QuoteInBody-inlineButton"], [class*="AddToWatchlist"]').forEach((n) => n.remove());

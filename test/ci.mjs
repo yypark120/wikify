@@ -9,6 +9,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { createWorker } from 'tesseract.js';
 import { pdfToInput } from '../extension/pdf-parse.mjs';
+import { buildPdf, pdfText } from './lib/build-pdf.mjs';
 
 const require = createRequire(import.meta.url);
 const { JSDOM, VirtualConsole } = require('jsdom');
@@ -44,6 +45,10 @@ function runWeb(html, url) {
     <div class="InteractiveChart-container"><span>RT Quote</span><p>Last | 4:59 PM EST</p></div>
     <div class="InteractiveChart-caption">Yen moves so far this year</div>
     <p>The measurements remained consistent throughout the entire observation period across all participating laboratories and instruments.</p>
+    <h4>Rainfall by month, 2026</h4>
+    <div class="datawrapper-embed"><iframe src="https://datawrapper.dwcdn.net/AbC12/1/" title="Rainfall"></iframe></div>
+    <p>Source: Example Met Office</p>
+    <p>Rainfall totals were close to the long-term average in most months, with a wetter spell recorded late in the autumn.</p>
     <div>
       <li><strong>Major Findings</strong></li>
       <p>The main experiment produced clear evidence of stability across temperature ranges in all tested chambers.</p>
@@ -62,6 +67,9 @@ function runWeb(html, url) {
   const text = squash(content.textContent);
   assert.equal(squash(root.querySelector('.title').textContent), 'Sample Science Article');
   assert(!text.includes('Yen moves so far this year'), 'InteractiveChart-caption should be stripped');
+  assert(!text.includes('Rainfall by month'), 'Plain-markup chart title above an embed should be stripped');
+  assert(!text.includes('Example Met Office'), 'Source line under a chart embed should be stripped');
+  assert(text.includes('Rainfall totals were close'), 'Prose after the chart should stay');
   assert(!text.includes('Last | 4:59 PM EST'), 'Chart timestamp should be stripped');
   assert(!text.includes('Advertisement'), 'Ad label should be stripped');
   assert(!text.includes('Related Articles'), 'Junk section heading should be stripped');
@@ -178,51 +186,6 @@ function runWeb(html, url) {
   w.close();
 }
 
-// Helper to build valid PDFs in memory for text + table + sidebar + scan OCR tests
-function buildPdf(pagesSpec) {
-  const objs = [];
-  const addObj = (body) => { objs.push(body); return objs.length; };
-  const catalogId = addObj(''); // 1
-  const pagesId = addObj(''); // 2
-  const fontRegId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'); // 3
-  const fontBoldId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'); // 4
-  const pageIds = [];
-  for (const spec of pagesSpec) {
-    const xobjs = [];
-    if (spec.image) {
-      const imgId = addObj([`<< /Type /XObject /Subtype /Image /Width ${spec.image.w} /Height ${spec.image.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${spec.image.buf.length} >>\nstream\n`, spec.image.buf, '\nendstream']);
-      xobjs.push(`/Im0 ${imgId} 0 R`);
-    }
-    const stream = spec.stream;
-    const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
-    const xobjDict = xobjs.length ? ` /XObject << ${xobjs.join(' ')} >>` : '';
-    const pageId = addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontRegId} 0 R /F2 ${fontBoldId} 0 R >>${xobjDict} >> /Contents ${contentId} 0 R >>`);
-    pageIds.push(pageId);
-  }
-  objs[catalogId - 1] = `<< /Type /Catalog /Pages ${pagesId} 0 R >>`;
-  objs[pagesId - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
-
-  const chunks = [];
-  const offsets = [];
-  let len = 0;
-  const push = (v) => { const b = typeof v === 'string' ? Buffer.from(v, 'latin1') : v; chunks.push(b); len += b.length; };
-  push('%PDF-1.4\n');
-  for (let i = 0; i < objs.length; i++) {
-    offsets.push(len);
-    push(`${i + 1} 0 obj\n`);
-    const body = objs[i];
-    if (typeof body === 'string') push(body);
-    else body.forEach(push);
-    push('\nendobj\n');
-  }
-  const xref = len;
-  push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`);
-  for (const off of offsets) push(String(off).padStart(10, '0') + ' 00000 n \n');
-  push(`trailer\n<< /Size ${objs.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-  return new Uint8Array(Buffer.concat(chunks));
-}
-const pdfEsc = (s) => s.replace(/[()\\]/g, (c) => '\\' + c);
-const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${pdfEsc(str)}) Tj ET\n`;
 
 // 4. PDF: structured text, HTML table reconstruction, and boxed sidebar separation
 {
@@ -285,6 +248,30 @@ const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} 
   w.close();
 }
 
+// 4b. PDF: an unboxed sidebar (smaller type in a narrow column to the right of the body text)
+{
+  let st = '';
+  st += pdfText(72, 730, 20, 'F2', 'Field Station Annual Review');
+  st += pdfText(72, 700, 14, 'F2', '1. Overview');
+  const body = 'The station recorded steady rainfall across the season and the monitoring network stayed online';
+  for (let y = 680, i = 0; y >= 380; y -= 14, i++) st += pdfText(72, y, 10, 'F1', `${body.slice(0, 44 + (i % 3))} line ${i}`);
+  st += pdfText(390, 616, 9, 'F2', 'Field Notes');
+  ['Volunteers counted birds at dawn', 'on twelve transects and logged', 'the totals in the shared sheet', 'before the morning briefing ended.', 'Counts rose in late spring.']
+    .forEach((t, i) => { st += pdfText(390, 600 - i * 11, 8, 'F1', t); });
+  const input = await pdfToInput(pdfjs, buildPdf([{ stream: st }]), {
+    fileName: 'station.pdf',
+    makeCanvas: (w, h) => createCanvas(w, h),
+    standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
+  });
+  const dom = new JSDOM(`<!doctype html><body>${input.html}</body>`);
+  const bq = dom.window.document.querySelector('blockquote');
+  assert(bq, 'Unboxed sidebar should render as <blockquote>');
+  assert(squash(bq.textContent).includes('Field Notes') && squash(bq.textContent).includes('Counts rose in late spring'), `Sidebar text should stay together, got "${squash(bq.textContent)}"`);
+  const paras = [...dom.window.document.querySelectorAll('p')].filter((p) => !p.closest('blockquote')).map((p) => p.textContent).join(' ');
+  assert(!/Volunteers counted/.test(paras), 'Sidebar text must not interleave with body paragraphs');
+  dom.window.close();
+}
+
 // 5. PDF: local OCR on a scanned image-only PDF
 {
   // CI runners have no system fonts: draw the scan with the Liberation Sans that ships with pdf.js
@@ -305,10 +292,27 @@ const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} 
   ctx.fillText('Local optical character recognition recovers the prose.', 70, 310);
   const jpg = c.toBuffer('image/jpeg', 95);
 
-  const bytes = buildPdf([{
-    image: { w: 900, h: 1200, buf: jpg },
-    stream: 'q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n',
-  }]);
+  // page 2: a picture with its caption and a ruled table, all inside the scan
+  const c2 = createCanvas(1275, 1650);
+  const x2 = c2.getContext('2d');
+  x2.fillStyle = '#fff'; x2.fillRect(0, 0, 1275, 1650); x2.fillStyle = '#000';
+  x2.font = '26px ScanSans';
+  ['The survey team visited every site this quarter and logged', 'conditions in the field notebook for later analysis.'].forEach((t, i) => x2.fillText(t, 100, 160 + i * 40));
+  const grad = x2.createLinearGradient(100, 260, 700, 660); grad.addColorStop(0, '#333'); grad.addColorStop(1, '#ccc');
+  x2.fillStyle = grad; x2.fillRect(100, 260, 600, 400);
+  x2.fillStyle = '#888'; x2.beginPath(); x2.arc(400, 460, 120, 0, 7); x2.fill(); x2.fillStyle = '#000';
+  x2.font = '24px ScanSans'; x2.fillText('Figure 1: Aerial view of the north transect.', 100, 710);
+  x2.fillText('Table 1: Counts by site.', 100, 800);
+  [['Site', 'Birds', 'Insects'], ['North', '124', '3,410'], ['South', '98', '2,875'], ['East', '143', '4,002']]
+    .forEach((r, i) => r.forEach((t, j) => { x2.font = (i ? '' : 'bold ') + '24px ScanSans'; x2.fillText(t, 120 + j * 260, 860 + i * 44); }));
+  x2.lineWidth = 2;
+  [835, 872, 1020].forEach((y) => { x2.beginPath(); x2.moveTo(100, y); x2.lineTo(900, y); x2.stroke(); });
+  const jpg2 = c2.toBuffer('image/jpeg', 92);
+
+  const bytes = buildPdf([
+    { image: { w: 900, h: 1200, buf: jpg }, stream: 'q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n' },
+    { image: { w: 1275, h: 1650, buf: jpg2 }, stream: 'q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n' },
+  ]);
   let worker = null;
   const ocr = async (canvas) => {
     if (!worker) worker = await createWorker('eng', 1, { langPath: path.resolve('node_modules/@tesseract.js-data/eng/4.0.0_best_int'), cacheMethod: 'none' });
@@ -316,7 +320,7 @@ const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} 
     const out = [];
     for (const blk of data.blocks || []) for (const par of blk.paragraphs || []) for (const ln of par.lines || []) {
       const text = squash(ln.text);
-      if (text && ln.bbox) out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1 });
+      if (text && ln.bbox) out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1, words: (ln.words || []).filter((w) => w.bbox).map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 })) });
     }
     return out;
   };
@@ -335,7 +339,15 @@ const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} 
   assert(input.rows.some(([k, v]) => k === 'Text source' && v === 'OCR (local)'), 'Infobox should report local OCR');
   assert(input.html.includes('1. Overview'), 'OCR should detect numbered heading');
   assert(input.html.includes('optical character recognition'), 'OCR should recover body prose');
-  assert(!input.html.includes('<figure>'), 'Full-page scan image should not emit as duplicate figure');
+  // the full-page scan is not a figure; the picture on page 2 is, with its caption
+  assert.equal((input.html.match(/<figure>/g) || []).length, 1, 'Only the picture inside the scan should be a figure');
+  assert(/<figcaption><b>Figure 1:<\/b> Aerial view/.test(input.html), 'Scanned figure should keep its caption');
+  const tdom = new JSDOM(`<!doctype html><body>${input.html}</body>`);
+  const stbl = tdom.window.document.querySelector('table');
+  assert(stbl, 'Scanned table should rebuild as <table>');
+  assert.equal(stbl.querySelectorAll('tbody tr').length, 3, 'Scanned table should have 3 data rows');
+  assert.equal(squash(stbl.querySelector('tbody tr td:nth-child(3)').textContent), '3,410');
+  tdom.window.close();
 }
 
 // 6. The vendored browser OCR bundle exports only a default object: the viewer must not
@@ -350,4 +362,4 @@ const pdfText = (x, y, size, font, str) => `BT /${font} ${size} Tf 1 0 0 1 ${x} 
   }
 }
 
-console.log('✓ All CI checks passed (web, math, multi-lang, PDF tables, PDF sidebars, scanned PDF OCR)');
+console.log('✓ All CI checks passed (web, math, multi-lang, PDF tables, boxed and unboxed sidebars, scanned PDF OCR with figures and tables)');

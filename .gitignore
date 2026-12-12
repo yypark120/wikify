@@ -6,3 +6,4 @@ node_modules/
 test/fixtures/
 test/pdfs/*.pdf
 test/out/
+test/.dbg/

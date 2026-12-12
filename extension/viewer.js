@@ -46,21 +46,58 @@ function showUpload() {
   history.replaceState(null, '', location.pathname);
 }
 
+// ---------- OCR languages ----------
+// English ships with the extension. Other languages are fetched once from the jsDelivr CDN
+// (Tesseract's language data) and cached in IndexedDB; the PDF itself never leaves the computer.
+const OCR_LANGS = { eng: 'English', fra: 'French', deu: 'German', spa: 'Spanish', ita: 'Italian', por: 'Portuguese', nld: 'Dutch',
+  pol: 'Polish', ces: 'Czech', swe: 'Swedish', dan: 'Danish', nor: 'Norwegian', fin: 'Finnish', tur: 'Turkish', ell: 'Greek',
+  rus: 'Russian', ukr: 'Ukrainian', ara: 'Arabic', heb: 'Hebrew', hin: 'Hindi', vie: 'Vietnamese', ind: 'Indonesian',
+  jpn: 'Japanese', kor: 'Korean', chi_sim: 'Chinese (simplified)', chi_tra: 'Chinese (traditional)' };
+const BCP_TO_TESS = { en: 'eng', fr: 'fra', de: 'deu', es: 'spa', it: 'ita', pt: 'por', nl: 'nld', pl: 'pol', cs: 'ces', sv: 'swe',
+  da: 'dan', nb: 'nor', nn: 'nor', no: 'nor', fi: 'fin', tr: 'tur', el: 'ell', ru: 'rus', uk: 'ukr', ar: 'ara', he: 'heb',
+  hi: 'hin', vi: 'vie', id: 'ind', ja: 'jpn', ko: 'kor' };
+const tessCode = (tag) => {
+  const t = String(tag || '').toLowerCase();
+  if (t.startsWith('zh')) return /tw|hk|mo|hant/.test(t) ? 'chi_tra' : 'chi_sim';
+  return BCP_TO_TESS[t.split('-')[0]] || null;
+};
+async function ocrLangs() {
+  const { ocrLang } = await chrome.storage.local.get({ ocrLang: 'auto' }).catch(() => ({ ocrLang: 'auto' }));
+  if (ocrLang && ocrLang !== 'auto' && OCR_LANGS[ocrLang]) return [ocrLang];
+  return [...new Set(['eng', ...(navigator.languages || []).map(tessCode).filter(Boolean)])].slice(0, 3);
+}
+{
+  const sel = $('ocrLang');
+  for (const [code, name] of Object.entries(OCR_LANGS)) sel.add(new Option(name, code));
+  chrome.storage.local.get({ ocrLang: 'auto' }).then((o) => { sel.value = OCR_LANGS[o.ocrLang] ? o.ocrLang : 'auto'; });
+  sel.onchange = () => chrome.storage.local.set({ ocrLang: sel.value });
+}
+
 async function render(bytes, { fileName, sourceHref }) {
   status('Reading PDF…', { pct: 0, sub: fileName });
   let ocrWorker = null;
+  let langNames = '';
   const ocr = async (canvas, p, n) => {
-    status('Running local OCR…', { pct: (p - 1) / n, sub: `${fileName} · page ${p} of ${n} (on-device)` });
+    status('Running local OCR…', { pct: (p - 1) / n, sub: `${fileName} · page ${p} of ${n} (on-device${langNames ? ', ' + langNames : ''})` });
     if (!ocrWorker) {
+      const codes = await ocrLangs();
       const mod = await import('./vendor/tesseract/tesseract.esm.min.js');
       const createWorker = mod.createWorker || (mod.default && mod.default.createWorker);
-      ocrWorker = await createWorker('eng', 1, {
-        workerBlobURL: false,
-        workerPath: chrome.runtime.getURL('vendor/tesseract/worker.min.js'),
-        corePath: chrome.runtime.getURL('vendor/tesseract/tesseract-core-lstm.wasm.js'),
-        langPath: chrome.runtime.getURL('vendor/tesseract'),
-        cacheMethod: 'none',
-      });
+      const base = { workerBlobURL: false, workerPath: chrome.runtime.getURL('vendor/tesseract/worker.min.js'), corePath: chrome.runtime.getURL('vendor/tesseract/tesseract-core-lstm.wasm.js') };
+      const local = { ...base, langPath: chrome.runtime.getURL('vendor/tesseract'), cacheMethod: 'none' };
+      if (codes.length === 1 && codes[0] === 'eng') ocrWorker = await createWorker('eng', 1, local);
+      else {
+        // Tesseract fetches each language from jsDelivr once and keeps it in IndexedDB
+        const logger = (m) => { if (m && m.status === 'loading language traineddata' && m.progress < 1) status('Loading text recognition data…', { pct: m.progress, sub: `${codes.map((c) => OCR_LANGS[c] || c).join(', ')} · downloaded once, then kept on this computer. The PDF stays here.` }); };
+        try {
+          ocrWorker = await createWorker(codes.join('+'), 1, { ...base, cacheMethod: 'write', logger });
+        } catch (e) {
+          console.warn('[wikify] OCR languages unavailable, using English:', e);
+          codes.splice(0, codes.length, 'eng');
+          ocrWorker = await createWorker('eng', 1, local);
+        }
+      }
+      langNames = codes.map((c) => OCR_LANGS[c] || c).join(', ');
     }
     const { data } = await ocrWorker.recognize(canvas, {}, { blocks: true });
     status('Running local OCR…', { pct: p / n, sub: `${fileName} · page ${p} of ${n} (on-device)` });
@@ -73,7 +110,7 @@ async function render(bytes, { fileName, sourceHref }) {
           const ws = ln.words || [];
           const bold = ws.length > 0 && ws.filter((w) => w.is_bold).length >= ws.length * 0.6;
           const italic = ws.length > 0 && ws.filter((w) => w.is_italic).length >= ws.length * 0.6;
-          out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1, bold, italic });
+          out.push({ text, x0: ln.bbox.x0, y0: ln.bbox.y0, x1: ln.bbox.x1, y1: ln.bbox.y1, bold, italic, words: (ln.words || []).filter((w) => w.bbox).map((w) => ({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 })) });
         }
       }
     }
@@ -175,5 +212,36 @@ window.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
 });
 
-const src = new URLSearchParams(location.search).get('src');
-if (src) openUrl(src);
+// A PDF picked in the toolbar panel: background.js left it in IndexedDB.
+async function takeUpload(id) {
+  status('Opening PDF…', { pct: 0 });
+  let rec = null;
+  try {
+    const db = await new Promise((res, rej) => {
+      const r = indexedDB.open('wikify', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('uploads');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    rec = await new Promise((res, rej) => {
+      const tx = db.transaction('uploads', 'readwrite');
+      const st = tx.objectStore('uploads');
+      const g = st.get(id);
+      g.onsuccess = () => { res(g.result || null); st.delete(id); };
+      g.onerror = () => rej(g.error);
+    });
+    db.close();
+  } catch (_) { rec = null; }
+  if (!rec || !rec.blob) {
+    showUpload();
+    status('This upload is no longer available.', { bad: true, sub: 'Reloading the tab clears it. Drop the PDF here or choose it again.' });
+    return;
+  }
+  history.replaceState(null, '', location.pathname);
+  await openFile(new File([rec.blob], rec.name, { type: 'application/pdf' }));
+}
+
+const params = new URLSearchParams(location.search);
+const src = params.get('src');
+if (params.get('upload')) takeUpload(params.get('upload'));
+else if (src) openUrl(src);
