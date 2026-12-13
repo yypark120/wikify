@@ -159,6 +159,7 @@ async function render(bytes, { fileName, sourceHref }) {
   document.body.classList.add('reading');
   $('status').hidden = true;
   document.title = `${input.title} – Wikify`;
+  self.WikifyCore.remember({ title: input.title || fileName, url: sourceHref || '', kind: 'pdf', words: root.__wikifyWords });
   root.focus({ preventScroll: true });
   if (root.__wikifySpy) root.__wikifySpy();
 }

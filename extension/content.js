@@ -82,6 +82,7 @@
     },
     onPrefs: (p) => { try { chrome.storage.local.set({ theme: p.theme, textSize: p.size, pageWidth: p.width }); } catch (_) { /* ignore */ } },
   });
+  self.WikifyCore.remember({ title: input.title || document.title, url: location.href, kind: 'page', words: root.__wikifyWords });
   shadow.append(style, root);
   self.__wikifyClose = close;
   window.addEventListener('keydown', onKey, true);

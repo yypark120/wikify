@@ -1045,9 +1045,22 @@ self.WikifyCore = (() => {
     };
     root.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(spy); } }, { passive: true });
     root.__wikifySpy = spy;
+    root.__wikifyWords = wordCount;
 
     return root;
   }
 
-  return { build, clean, squash };
+  // Reading history for the dashboard: the last 60 things converted, newest first. Titles, addresses
+  // and word counts only, kept in this browser's extension storage.
+  async function remember(entry) {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) return;
+      const { history = [] } = await chrome.storage.local.get({ history: [] });
+      const e = { title: String(entry.title || '').slice(0, 200), url: entry.url || '', kind: entry.kind || 'page', words: entry.words || 0, ts: Date.now() };
+      const rest = history.filter((h) => !(e.url ? h.url === e.url : h.title === e.title && h.kind === e.kind));
+      await chrome.storage.local.set({ history: [e, ...rest].slice(0, 60) });
+    } catch (err) {}
+  }
+
+  return { build, clean, squash, remember };
 })();

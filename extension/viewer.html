@@ -3,78 +3,175 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wikify – PDF</title>
+<title>Wikify</title>
 <link rel="icon" href="icons/icon32.png">
 <script src="theme.js"></script>
 <link rel="stylesheet" href="ui.css">
 <style>
-body { min-height: 100vh; display: grid; place-items: start center; padding: 12vh 16px 40px; }
-.wrap { width: 100%; max-width: 460px; }
-.hd { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.hd b { flex: 1; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
-.drop {
-  display: flex; flex-direction: column; align-items: center; gap: 10px;
-  padding: 34px 20px 26px; text-align: center;
-  background: var(--card); border-radius: 14px;
-  box-shadow: 0 0 0 1px var(--rule);
-  transition: box-shadow .2s var(--ease), background .2s var(--ease);
-}
-.drop.over { box-shadow: 0 0 0 2px var(--ink); background: var(--hover); }
-.drop .ic { width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center; background: var(--deep); }
-.drop .ic svg { width: 20px; height: 20px; }
-.drop h1 { margin: 4px 0 0; font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
-.drop p { margin: 0; color: var(--ink3); max-width: 32ch; }
-.go {
-  display: flex; align-items: stretch; margin-top: 8px; padding: 0; overflow: hidden;
-  border: 0; border-radius: 8px; background: var(--btn); color: var(--btnfg); cursor: pointer;
-  font: 600 13.5px/1 var(--sans);
-}
-.go:hover { background: var(--btn-hover); }
-.go span { padding: 11px 16px; }
-.go kbd { padding: 11px 12px; border-left: 1px solid color-mix(in srgb, var(--btnfg) 20%, transparent); font: 500 12px/1 var(--mono); opacity: .65; }
-.status { margin-top: 10px; }
+/* The dashboard follows Wikipedia's Main Page in the Vector 2022 skin: a white page, Linux Libertine
+   headings over thin gray rules, sans-serif body text, gray-bordered boxes with gray headers, and blue
+   used only for links and the one main button. The PDF reader takes over the whole window once a file opens. */
+:root { --wb: #a2a9b1; --wl: #c8ccd1; --wh: #eaecf0; --ws: #f8f9fa; --wbg: #ffffff; --wbody: #f8f9fa; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --wb: #72777d; --wl: #54595d; --wh: #27292d; --ws: #1d1f22; --wbg: #101418; --wbody: #0b0d10; } }
+:root[data-theme=dark] { --wb: #72777d; --wl: #54595d; --wh: #27292d; --ws: #1d1f22; --wbg: #101418; --wbody: #0b0d10; }
+
+body { min-height: 100vh; font: 14px/1.6 sans-serif; background: var(--wbody); }
+.wash { display: none; }
+.dash { max-width: 1240px; margin: 0 auto; padding: 0 24px 40px; background: var(--wbg); min-height: 100vh; box-shadow: 0 0 0 1px var(--wl); }
+.top { display: flex; align-items: center; gap: 10px; padding: 14px 0 12px; margin-bottom: 18px; border-bottom: 1px solid var(--wl); }
+.top img { width: 40px; height: 40px; }
+.top .nm { display: flex; flex-direction: column; flex: 1; }
+.top .nm b { font: 400 24px/1 var(--serif); letter-spacing: .01em; }
+.top .nm span { font: italic 12.5px/1.2 var(--serif); color: var(--ink2); margin-top: 3px; }
+.top .lnk { font-size: 14px; margin-right: 8px; }
+.glass { background: var(--wbg); border: 1px solid var(--wl); }
+
+/* Welcome banner: "Welcome to Wikify, the free reader" with the totals beneath, as on the Main Page. */
+.welcome { text-align: center; padding: 16px 20px 14px; margin-bottom: 18px; background: var(--ws); }
+.welcome h1 { margin: 0; font: 400 28px/1.3 var(--serif); }
+.welcome h1 a { color: var(--link); text-decoration: none; }
+.welcome p { margin: 2px 0 0; color: var(--ink2); font-size: 13px; }
+.counts { display: flex; justify-content: center; flex-wrap: wrap; gap: 0; margin-top: 8px; font-size: 13px; }
+.counts div { display: inline-flex; align-items: baseline; gap: 4px; padding: 0 12px; }
+.counts div + div { border-left: 1px solid var(--wl); }
+.counts b { font: 700 13px/1.4 sans-serif; color: var(--link); font-variant-numeric: tabular-nums; }
+.counts span { color: var(--ink2); white-space: nowrap; }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.box { overflow: hidden; }
+.box > h2 { margin: 0; padding: 4px 10px; font: 700 15px/1.6 sans-serif; background: var(--wh); border-bottom: 1px solid var(--wl); display: flex; align-items: center; gap: 8px; }
+.box > h2 svg { display: none; }
+.box > h2 small { margin-left: auto; font: 400 12.5px sans-serif; color: var(--ink2); }
+.bd { padding: 10px 12px; }
+
+.drop { display: flex; align-items: center; gap: 16px; padding: 16px; margin: 10px; border: 1px dashed var(--wb); cursor: pointer; background: var(--ws); }
+.drop:hover { border-color: var(--link); }
+.drop.over { border-style: solid; border-color: var(--link); }
+.drop .ic { flex: none; width: 44px; height: 54px; display: grid; place-items: center; background: var(--wbg); border: 1px solid var(--wb); color: var(--ink2); font: 700 11px sans-serif; position: relative; }
+.drop .tx { flex: 1; min-width: 0; }
+.drop h3 { margin: 0 0 2px; font: 400 21px/1.3 var(--serif); }
+.drop p { margin: 0; color: var(--ink2); max-width: 52ch; }
+/* Wikipedia's "progressive" button: solid blue, small radius, bold label. */
+.go { display: flex; align-items: center; gap: 8px; flex: none; padding: 7px 12px; border: 1px solid var(--btn); border-radius: 2px; background: var(--btn); color: var(--btnfg); cursor: pointer; font: 700 14px/1.4 sans-serif; }
+.go:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
+.go kbd { font: 400 12px/1 sans-serif; opacity: .75; }
+.status { margin: 0 10px 10px; padding: 8px 12px; background: var(--ws); border: 1px solid var(--wl); }
 .status[hidden] { display: none; }
-.bar { height: 3px; background: var(--deep); border-radius: 999px; overflow: hidden; margin: 8px 0 2px; }
-.bar i { display: block; height: 100%; width: 0; background: var(--ink); border-radius: 999px; transition: width .2s var(--ease); }
+.bar { height: 4px; background: var(--wh); overflow: hidden; margin: 6px 0 2px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--link); transition: width .2s var(--ease); }
+.status .t { font-weight: 700; }
+.status .m { color: var(--ink2); font-size: 12.5px; }
 .status.bad .t { color: var(--bad); }
-.status button { margin-top: 8px; font: 600 12.5px/1 var(--sans); padding: 8px 12px; border: 0; border-radius: 7px; background: var(--deep); color: var(--ink); cursor: pointer; box-shadow: 0 0 0 1px var(--rule); }
+.status button { margin-top: 6px; font: 700 13px/1.4 sans-serif; padding: 4px 10px; border: 1px solid var(--wb); border-radius: 2px; background: var(--ws); color: var(--ink); cursor: pointer; }
+.ocr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 10px; color: var(--ink2); font-size: 12.5px; }
+.ocr select { font: inherit; color: var(--ink); background: var(--wbg); border: 1px solid var(--wb); border-radius: 2px; padding: 2px 6px; }
+
+/* Recently read: a plain list of titles, like "In the news". */
+.recent { list-style: disc; margin: 0; padding: 8px 12px 8px 30px; }
+.recent li { padding: 3px 0; }
+.recent li::marker { color: var(--ink3); }
+.recent .k { display: none; }
+.recent a, .recent .na { font-size: 14px; color: var(--link); text-decoration: none; }
+.recent .na { color: var(--ink); }
+.recent a:hover { text-decoration: underline; }
+.recent .m, .recent .d { color: var(--ink2); font-size: 12.5px; }
+.recent .m::before, .recent .d::before { content: " — "; }
+.recent .m { display: inline; } .recent .d { display: none; }
+.empty { color: var(--ink2); margin: 0; }
+
+.dyk p { margin: 0; }
+.dyk .more { margin-top: 8px; font-size: 13px; }
+.info { width: 100%; border-collapse: collapse; font-size: 13px; }
+.info th { text-align: left; font-weight: 700; padding: 3px 8px 3px 0; width: 52%; vertical-align: top; }
+.info td { padding: 3px 0; font-variant-numeric: tabular-nums; }
+.info tr + tr th, .info tr + tr td { border-top: 1px solid var(--wh); }
+.keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.keys li { display: flex; justify-content: space-between; gap: 10px; }
+.keys kbd { font: 12px/1.4 monospace; padding: 0 5px; border: 1px solid var(--wb); border-radius: 2px; background: var(--ws); white-space: nowrap; }
+
 #view { position: fixed; inset: 0; display: none; }
-.ft.ocr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ft.ocr select { font: inherit; color: var(--ink); background: var(--card); border: 0; border-radius: 6px; padding: 3px 6px; box-shadow: 0 0 0 1px var(--rule); }
 body.reading { padding: 0; }
-body.reading .wrap { display: none; }
+body.reading .dash, body.reading .wash { display: none; }
 body.reading #view { display: block; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } .drop { flex-wrap: wrap; } }
 @media print { html, body { overflow: visible !important; height: auto; } body.reading #view { position: static; } body.reading > :not(#view) { display: none !important; } }
 </style>
 </head>
 <body>
-  <div class="wrap">
-    <div class="hd">
-      <b>Wikify</b>
+  <div class="wash" aria-hidden="true"></div>
+  <div class="dash">
+    <header class="top">
+      <img src="icons/icon48.png" alt="">
+      <div class="nm"><b>Wikify</b><span>The free reader</span></div>
+      <button class="lnk" id="shortcutsLink">Change shortcuts</button>
       <div class="seg" id="theme" role="group" aria-label="Theme">
         <button data-t="auto">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button>
       </div>
-    </div>
-    <label class="drop" id="drop">
-      <span class="ic" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V3.5M6.5 7 10 3.5 13.5 7"/><path d="M3.5 12.5v4h13v-4"/></svg></span>
-      <h1>Drop a PDF here</h1>
-      <p>Research papers, reports and saved articles. The file is read on this computer and never uploaded.</p>
-      <span class="go" role="button"><span>Choose PDF</span><kbd>⌘O</kbd></span>
-      <input type="file" id="file" accept="application/pdf,.pdf" hidden>
-    </label>
-    <div class="card status" id="status" hidden>
-      <div class="t" id="statusText"></div>
-      <div class="bar" id="statusBar"><i></i></div>
-      <div class="m" id="statusSub"></div>
-    </div>
-    <div class="ft ocr">
-      <label for="ocrLang">Scanned pages are read on this computer, in</label>
-      <select id="ocrLang"><option value="auto">your browser's languages</option></select>
+    </header>
+
+    <section class="welcome glass">
+      <div>
+        <h1>Welcome to <a href="https://github.com/yypark120/wikify" target="_blank" rel="noopener">Wikify</a>, the reader that turns any page into an encyclopedia article.</h1>
+        <p id="since">Open a PDF below, or press ⌥⇧W on any web page.</p>
+      </div>
+      <div class="counts">
+        <div><b id="cRead">0</b><span>articles read</span></div>
+        <div><b id="cWords">0</b><span>words</span></div>
+        <div><b id="cHours">0</b><span id="cHoursLab">minutes of reading</span></div>
+      </div>
+    </section>
+
+    <div class="cols">
+      <div class="col">
+        <section class="box blue glass">
+          <h2>Open a PDF<small>Read on this computer, never uploaded</small></h2>
+          <label class="drop" id="drop">
+            <span class="ic" aria-hidden="true">PDF</span>
+            <span class="tx"><h3>Drop a PDF anywhere on this page</h3><p>Research papers, reports and saved articles come back as an article with an infobox, contents and references.</p></span>
+            <span class="go" role="button"><span>Choose PDF</span><kbd>⌘O</kbd></span>
+            <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+          </label>
+          <div class="status" id="status" hidden>
+            <div class="t" id="statusText"></div>
+            <div class="bar" id="statusBar"><i></i></div>
+            <div class="m" id="statusSub"></div>
+          </div>
+          <div class="ocr">
+            <label for="ocrLang">Scanned pages are read with OCR, in</label>
+            <select id="ocrLang"><option value="auto">your browser's languages</option></select>
+          </div>
+        </section>
+        <section class="box green glass">
+          <h2>Recently read<small id="recentCount"></small></h2>
+          <ul class="recent" id="recent"></ul>
+          <div class="bd" id="recentEmpty" hidden><p class="empty">Nothing yet. Pages you convert and PDFs you open show up here, kept in this browser only.</p></div>
+        </section>
+      </div>
+      <div class="col">
+        <section class="box gold glass dyk">
+          <h2>Did you know…</h2>
+          <div class="bd"><p id="dyk"></p><button class="lnk more" id="dykNext">Another one</button></div>
+        </section>
+        <section class="box rose glass">
+          <h2>Your reading</h2>
+          <div class="bd"><table class="info"><tbody id="info"></tbody></table></div>
+        </section>
+        <section class="box blue glass">
+          <h2>Keys</h2>
+          <div class="bd"><ul class="keys">
+            <li><span>Convert the page you're on</span><kbd>⌥⇧W</kbd></li>
+            <li><span>Choose a PDF here</span><kbd>⌘O</kbd></li>
+            <li><span>Back to the original page</span><kbd>Esc</kbd></li>
+          </ul></div>
+        </section>
+      </div>
     </div>
   </div>
   <div id="view"></div>
   <script src="core.js"></script>
   <script src="wiki-css.js"></script>
+  <script src="home.js"></script>
   <script type="module" src="viewer.js"></script>
 </body>
 </html>

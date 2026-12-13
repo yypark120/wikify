@@ -83,6 +83,7 @@ const fromB64 = (s) => { const bin = atob(s); const u = new Uint8Array(bin.lengt
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!msg) return false;
+  if (msg.type === 'check-updates') { checkUpdates({ force: !!msg.force }).then(reply, () => reply(null)); return true; }
   if (msg.type === 'upload-chunk' && typeof msg.id === 'string' && typeof msg.data === 'string') {
     if (!pending.has(msg.id)) pending.set(msg.id, []);
     pending.get(msg.id)[msg.i] = fromB64(msg.data);
@@ -117,3 +118,35 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   return false;
 });
+
+// ---------- updates ----------
+// Wikify is installed from a Git clone. Two checks: newer files in the extension's folder (after `git pull`)
+// mean it should reload itself; and a newer version on GitHub's main branch means the menu should say so.
+const REPO = 'yypark120/wikify';
+const cmpVersion = (a = '', b = '') => {
+  const p = (v) => String(v).replace(/^v/i, '').split(/[.+-]/).slice(0, 3).map((n) => parseInt(n, 10) || 0);
+  const x = p(a), y = p(b);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  return 0;
+};
+async function checkUpdates({ force = false } = {}) {
+  if (chrome.runtime.getManifest().update_url) return { status: 'store' };
+  const running = chrome.runtime.getManifest().version;
+  try {
+    const onDisk = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
+    if (cmpVersion(onDisk.version, running) !== 0) { chrome.runtime.reload(); return { status: 'reloading', latest: onDisk.version }; }
+  } catch (_) { /* keep going */ }
+  const { update } = await chrome.storage.local.get({ update: null });
+  // GitHub is asked at most twice a day.
+  if (!force && update && update.checkedAt && Date.now() - update.checkedAt < 12 * 36e5) return update;
+  let latest = '';
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/extension/manifest.json`, { cache: 'no-store' });
+    if (r.ok) latest = String((await r.json()).version || '');
+  } catch (_) { /* offline */ }
+  const next = { checkedAt: Date.now(), running, latest, status: !latest ? 'unknown' : cmpVersion(latest, running) > 0 ? 'available' : 'current' };
+  await chrome.storage.local.set({ update: next });
+  return next;
+}
+chrome.runtime.onStartup.addListener(() => { checkUpdates(); });
+chrome.runtime.onInstalled.addListener(() => { checkUpdates({ force: true }); });
