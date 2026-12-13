@@ -72,3 +72,7 @@ Web:
 - Paywalled or scroll-loaded pages convert only what the page has loaded.
 - PDF inline math is rebuilt from font and position. It works for TeX and math-font papers; math set in a plain text font with no scripts stays as text.
 - `chrome://` pages and the Web Store can't be scripted.
+
+## License
+
+MIT. pdf.js and Tesseract.js, with its English language data, are under the Apache License 2.0 (`extension/vendor`).
