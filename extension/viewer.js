@@ -22,22 +22,28 @@ document.querySelectorAll('#theme button').forEach((b) => (b.onclick = () => {
 }));
 
 // ---------- status card ----------
-const status = (text, { sub = '', pct = null, bad = false, action = null } = {}) => {
+const status = (text, { sub = '', pct = null, bad = false, action = null, steps = null } = {}) => {
   $('status').hidden = false;
   $('status').classList.toggle('bad', bad);
   $('statusText').textContent = text;
   $('statusSub').textContent = sub;
   $('statusBar').hidden = pct == null;
   if (pct != null) $('statusBar').firstElementChild.style.width = Math.round(pct * 100) + '%';
-  const old = $('status').querySelector('button');
-  if (old) old.remove();
-  if (action) {
-    const b = document.createElement('button');
-    b.textContent = action.label;
-    b.onclick = action.run;
-    $('status').append(b);
+  $('status').querySelectorAll('button, ol, .acts').forEach((n) => n.remove());
+  if (steps) {
+    const ol = document.createElement('ol');
+    for (const s of steps) { const li = document.createElement('li'); li.textContent = s; ol.append(li); }
+    $('status').append(ol);
+  }
+  const acts = [].concat(action || []);
+  if (acts.length) {
+    const row = document.createElement('div'); row.className = 'acts';
+    for (const a of acts) { const b = document.createElement('button'); b.textContent = a.label; b.onclick = a.run; if (a.quiet) b.className = 'quiet'; row.append(b); }
+    $('status').append(row);
   }
 };
+// Wikify's own page in the browser's extension settings, where site access and file access are set.
+const openSettings = { label: 'Open Wikify settings', run: () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }) };
 
 // ---------- render ----------
 function showUpload() {
@@ -145,6 +151,7 @@ async function render(bytes, { fileName, sourceHref }) {
     closeLabel: 'Open another PDF',
     closeTitle: 'Back to the upload screen',
     onClose: showUpload,
+    onHome: () => { history.replaceState(null, '', location.pathname); showUpload(); },
     onViewOriginal: sourceHref ? () => window.open(sourceHref, '_blank', 'noopener') : null,
     onPrint: () => {
       host.style.position = 'static';
@@ -159,7 +166,8 @@ async function render(bytes, { fileName, sourceHref }) {
   document.body.classList.add('reading');
   $('status').hidden = true;
   document.title = `${input.title} – Wikify`;
-  self.WikifyCore.remember({ title: input.title || fileName, url: sourceHref || '', kind: 'pdf', words: root.__wikifyWords });
+  // A file from this computer only has a temporary blob: address, which is gone once the tab closes.
+  self.WikifyCore.remember({ title: input.title || fileName, url: /^https?:/i.test(sourceHref || '') ? sourceHref : '', kind: 'pdf', words: root.__wikifyWords });
   root.focus({ preventScroll: true });
   if (root.__wikifySpy) root.__wikifySpy();
 }
@@ -181,12 +189,19 @@ async function openUrl(src) {
   try { url = new URL(src); } catch (_) { status('Not a valid address.', { bad: true, sub: src }); return; }
   const fileName = decodeURIComponent(url.pathname.split('/').pop() || 'document.pdf');
   status('Downloading PDF…', { sub: url.href });
+  const retry = { label: 'Try again', quiet: true, run: () => openUrl(src) };
   const fail = async (e) => {
     if (url.protocol === 'file:') {
-      status('Chrome blocks reading local files from here.', {
+      status('Wikify can\'t read files on this computer yet.', {
         bad: true,
-        sub: 'Drag the PDF onto this page instead, or turn on "Allow access to file URLs" for Wikify in chrome://extensions.',
+        sub: 'Or drag the PDF onto this page, which works without any setting.',
+        steps: ['Click Open Wikify settings below.', 'Turn on "Allow access to file URLs".', 'Come back to this tab and click Try again.'],
+        action: [openSettings, retry],
       });
+      return;
+    }
+    if (!/^https?:$/.test(url.protocol)) {
+      status('This PDF came from your computer and wasn\'t kept.', { bad: true, sub: 'Drop it on this page or choose it again.' });
       return;
     }
     const origins = [url.origin + '/*'];
@@ -198,7 +213,12 @@ async function openUrl(src) {
           const ok = await chrome.permissions.request({ origins }).catch(() => false);
           if (ok) return openUrl(src);
           // Some Chromium browsers never show the prompt; say so instead of doing nothing.
-          status(`No access to ${url.hostname}.`, { bad: true, sub: 'The browser didn\'t grant it. Download the PDF and drop it on this page, or allow Wikify on all sites in the extension\'s settings.' });
+          status(`Wikify can't read ${url.hostname} yet.`, {
+            bad: true,
+            sub: 'This browser didn\'t show the permission prompt, so turn access on in settings. Or download the PDF and drop it on this page.',
+            steps: ['Click Open Wikify settings below.', `Under "Site access", choose "On all sites", or add ${url.hostname}.`, 'Come back to this tab and click Try again.'],
+            action: [openSettings, retry],
+          });
         } },
       });
     } else {

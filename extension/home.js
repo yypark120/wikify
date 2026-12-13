@@ -35,11 +35,16 @@
     $('recentEmpty').hidden = history.length > 0;
     $('recentCount').textContent = history.length ? `Last ${Math.min(history.length, 8)}` : '';
     $('recent').innerHTML = history.slice(0, 8).map((h) => {
-      const href = h.kind === 'pdf' ? (h.url ? viewerFor(h.url) : '') : h.url;
+      // PDFs opened from this computer were once saved with a temporary blob: address; treat them as local.
+      const web = /^https?:/i.test(h.url || '');
+      const href = h.kind === 'pdf' ? (web ? viewerFor(h.url) : '') : h.url;
       const title = href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(h.title || 'Untitled')}</a>` : `<span class="na" title="A local file. Drop it here again to reread it.">${esc(h.title || 'Untitled')}</span>`;
-      const where = h.kind === 'pdf' && !h.url ? 'Local PDF' : hostOf(h.url);
-      return `<li><span class="k ${h.kind === 'pdf' ? 'pdf' : 'page'}">${h.kind === 'pdf' ? 'PDF' : 'WEB'}</span>${title}<span class="m">${esc(where)}${h.words ? ' · ' + num(h.words) + ' words' : ''}</span><span class="d">${day(h.ts)}</span></li>`;
+      const where = h.kind === 'pdf' && !web ? 'Local PDF' : hostOf(h.url);
+      return `<li data-ts="${h.ts}"><span class="k ${h.kind === 'pdf' ? 'pdf' : 'page'}">${h.kind === 'pdf' ? 'PDF' : 'WEB'}</span>${title}<span class="m">${esc(where)}${h.words ? ' · ' + num(h.words) + ' words' : ''}</span><span class="d">${day(h.ts)}</span><button class="rm" type="button" title="Remove from this list" aria-label="Remove ${esc(h.title || 'Untitled')} from recently read">×</button></li>`;
     }).join('');
+
+    $('recentClear').hidden = !history.length;
+    $('recent').querySelectorAll('.rm').forEach((b) => (b.onclick = () => forget(Number(b.closest('li').dataset.ts))));
 
     const week = Date.now() - 7 * 864e5;
     const thisWeek = history.filter((h) => h.ts >= week);
@@ -56,6 +61,15 @@
     ];
     $('info').innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('');
   }
+
+  // Removing an item only drops it from this list; nothing else is stored about it.
+  async function forget(ts) {
+    const { history = [] } = await chrome.storage.local.get({ history: [] });
+    await chrome.storage.local.set({ history: history.filter((h) => h.ts !== ts) });
+  }
+  $('recentClear').onclick = async () => {
+    if (confirm('Clear everything in Recently read? Your reading counts start over too.')) await chrome.storage.local.set({ history: [] });
+  };
 
   chrome.storage.local.get({ history: [] }).then((o) => render(o.history || []));
   chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.history) render(c.history.newValue || []); });

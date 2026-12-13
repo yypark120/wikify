@@ -859,6 +859,18 @@ self.WikifyCore = (() => {
     }
     bar.append(barStart, search, barEnd);
 
+    // Back to the dashboard: a small bordered box in the bottom right, labelled the way Wikipedia
+    // labels its own home link. Only where the extension is running (not in exported copies).
+    const rtHome = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id ? chrome.runtime : null;
+    if (rtHome || opts.onHome) {
+      const home = el('button', 'home-link');
+      home.type = 'button';
+      home.title = 'Back to the Wikify dashboard';
+      home.append(svg('M10 1 0 10h3v9h5v-6h4v6h5v-9h3z'), el('span', null, 'Main page'));
+      home.addEventListener('click', () => { if (opts.onHome) opts.onHome(); else rtHome.sendMessage({ type: 'open-viewer' }).catch(() => {}); });
+      root.append(home);
+    }
+
     const layout = el('div', 'layout');
     const col = el('div', 'col');
     const pageEl = el('main', 'page');
