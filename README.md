@@ -2,6 +2,13 @@
 
 Chrome extension that turns the article you're reading, or a PDF you upload, into a Wikipedia-style page laid out like Wikipedia's current Vector 2022 skin: infobox, contents sidebar, numbered references, an Appearance menu (text size, width, light or dark), search within the article, and Wikipedia's typography.
 
+<img src="docs/screenshots/web.png" alt="NASA's Black Holes article converted by Wikify: a contents sidebar, an infobox with the article's image, authors and publication date, and the Appearance menu">
+
+<table><tr>
+<td><img src="docs/screenshots/pdf.png" alt="The paper Attention Is All You Need, read from its PDF, with numbered sections in the contents sidebar and an infobox with its authors, arXiv ID and length"></td>
+<td><img src="docs/screenshots/math.png" alt="Section 3.2.1 of the same paper, with the attention equation rendered as math and Figure 2 cropped from the PDF with its caption"></td>
+</tr></table>
+
 ## Install
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
