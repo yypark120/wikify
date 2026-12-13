@@ -7,47 +7,52 @@
 
   const CSS = `
 :host{all:initial}
-.wrap{--glass:rgba(250,250,247,.88);--glass2:rgba(32,33,34,.06);--glass3:rgba(32,33,34,.11);--edge:rgba(255,255,255,.8);--sheen:rgba(255,255,255,.5);--ink:#202122;--ink2:#404244;--ink3:#54595d;--rule:rgba(32,33,34,.12);--bad:#bf3c2c;--btn:#3366cc;--btnfg:#fff;--link:#3366cc;--sticker:#3366cc;--sticker-ink:#fff;
-  --shadow:0 0 0 .5px rgba(32,33,34,.16),0 1px 0 rgba(255,255,255,.85) inset,0 20px 46px -12px rgba(32,33,34,.35);
-  --blur:blur(28px) saturate(1.5);
-  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--serif:"Linux Libertine","Georgia","Times",serif;--mono:ui-monospace,"SF Mono",Menlo,monospace;--ease:cubic-bezier(.2,.8,.2,1)}
-.wrap.dark{--glass:rgba(27,31,36,.88);--glass2:rgba(234,236,240,.07);--glass3:rgba(234,236,240,.13);--edge:rgba(255,255,255,.1);--sheen:rgba(255,255,255,.05);--ink:#eaecf0;--ink2:#c8ccd1;--ink3:#a2a9b1;--rule:rgba(234,236,240,.12);--bad:#fd7865;--btn:#88a3e8;--btnfg:#101418;--link:#88a3e8;--sticker:#88a3e8;--sticker-ink:#101418;
-  --shadow:0 0 0 .5px rgba(0,0,0,.5),0 1px 0 rgba(255,255,255,.06) inset,0 20px 46px -12px rgba(0,0,0,.7)}
-.p{position:fixed;right:16px;top:12px;z-index:2147483647;font:400 13px/1.45 var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased;
-  background:linear-gradient(160deg,var(--sheen),transparent 40%),var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);border:1px solid var(--edge);box-shadow:var(--shadow);
-  width:340px;max-height:min(72vh,640px);display:flex;flex-direction:column;border-radius:22px;overflow:hidden;padding-bottom:4px;animation:in .25s var(--ease)}
-@keyframes in{from{opacity:0;transform:translateY(6px)}}
-.hd{display:flex;align-items:center;gap:8px;padding:13px 12px 9px 16px;cursor:grab;touch-action:none;user-select:none}.hd:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:-3px;border-radius:22px 22px 0 0}.hd b{flex:1;font:400 19px/1 var(--serif);letter-spacing:.01em}
-.ib{border:0;background:none;color:var(--ink3);font:500 17px/1 var(--sans);cursor:pointer;padding:4px 7px;border-radius:8px;transition:background .2s var(--ease)}.ib:hover{background:var(--glass2);color:var(--ink)}
-.lb{padding:2px 14px 10px;overflow:auto}
-.ver{font:500 11px var(--sans);color:var(--ink3)}
-.seg{display:flex;padding:2px;border-radius:7px;background:var(--glass2);box-shadow:0 0 0 1px var(--rule)}
-.seg button{border:0;background:none;padding:4px 8px;font:600 11px/1 var(--sans);color:var(--ink3);border-radius:7px;cursor:pointer}
-.seg button:hover{color:var(--ink)}.seg button[aria-pressed=true]{background:var(--glass3);color:var(--ink);box-shadow:0 0 0 1px var(--rule)}
-.card{position:relative;background:var(--glass2);border-radius:16px;box-shadow:0 0 0 1px var(--rule);padding:12px 14px;margin:2px 0 4px}.card.has-st{padding-right:74px}
-.card .t{font:400 17px/1.25 var(--serif);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.card .m{margin-top:4px}.card .m{color:var(--ink3);font-size:12.5px}.card .m b{color:var(--ink2)}
-.lab{display:block;font:600 12px/1.2 var(--sans);color:var(--ink2);margin:12px 0 6px}
+.wrap{--bg:#ffffff;--bg2:#f8f9fa;--bg3:#eaecf0;--ink:#202122;--ink2:#404244;--ink3:#54595d;--rule:#c8ccd1;--edge:#a2a9b1;--bad:#bf3c2c;--btn:#36c;--btnh:#3056a9;--btnfg:#fff;--link:#36c;--sel:#eaf3ff;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--serif:"Linux Libertine","Georgia","Times",serif;--mono:Menlo,Consolas,"Liberation Mono",monospace;--ease:cubic-bezier(.2,.8,.2,1)}
+.wrap.dark{--bg:#101418;--bg2:#1b1f24;--bg3:#27292d;--ink:#eaecf0;--ink2:#c8ccd1;--ink3:#a2a9b1;--rule:#54595d;--edge:#72777d;--bad:#fd7865;--btn:#88a3e8;--btnh:#a6bbf5;--btnfg:#101418;--link:#88a3e8;--sel:#233566}
+/* Wikipedia's own menus: a white sheet with a gray border, square corners and a small drop shadow. */
+.p{position:fixed;right:16px;top:12px;z-index:2147483647;font:400 14px/1.5 var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased;
+  background:var(--bg);border:1px solid var(--edge);border-radius:2px;box-shadow:0 2px 2px rgba(0,0,0,.2),0 12px 28px -12px rgba(0,0,0,.25);
+  width:340px;max-height:min(72vh,640px);display:flex;flex-direction:column;overflow:hidden;animation:in .2s var(--ease)}
+@keyframes in{from{opacity:0;transform:translateY(4px)}}
+.hd{display:flex;align-items:center;gap:8px;padding:10px 8px 9px 14px;background:var(--bg2);border-bottom:1px solid var(--rule);cursor:grab;touch-action:none;user-select:none}
+.hd:focus-visible{outline:2px solid var(--link);outline-offset:-2px}
+.hd .nm{flex:1;display:flex;flex-direction:column}.hd b{font:400 20px/1 var(--serif);letter-spacing:.01em}.hd .nm i{font:italic 11.5px/1.2 var(--serif);color:var(--ink3);margin-top:2px}
+.ib{border:0;background:none;color:var(--ink3);font:400 18px/1 var(--sans);cursor:pointer;padding:4px 7px;border-radius:2px}.ib:hover{background:var(--bg3);color:var(--ink)}
+.lb{padding:12px 14px 10px;overflow:auto}
+.ver{font:11px var(--sans);color:var(--ink3)}
+.seg{display:flex;border:1px solid var(--edge);border-radius:2px;overflow:hidden}
+.seg button{border:0;background:var(--bg2);padding:3px 8px;font:700 12px/1.4 var(--sans);color:var(--ink);cursor:pointer}.seg button+button{border-left:1px solid var(--edge)}
+.seg button:hover{background:var(--bg)}.seg button[aria-pressed=true]{background:var(--sel);color:var(--link)}
+/* This page, set like an article title: serif, with a hairline rule beneath it. */
+.card{position:relative;margin:0 0 12px}
+.card .t{font:400 20px/1.3 var(--serif);padding-bottom:4px;border-bottom:1px solid var(--edge);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .m{margin-top:4px;color:var(--ink3);font-size:12.5px}.card .m b{color:var(--ink2);font-weight:600}
+.sticker{display:none}
 .row{display:flex;gap:6px}
-.btn{font:600 13px/1 var(--sans);cursor:pointer;border-radius:999px;border:0;box-shadow:0 0 0 1px var(--rule);background:var(--glass2);color:var(--ink);padding:8px 12px;transition:background .2s var(--ease)}.btn:hover{background:var(--glass3)}
-.row .btn.wide{flex:1;text-align:left;padding:9px 14px}
-.dash{display:flex;align-items:center;gap:10px;width:100%;margin-top:8px;padding:10px 12px;border:0;border-radius:14px;background:var(--glass2);box-shadow:0 0 0 1px var(--rule);color:var(--ink);cursor:pointer;text-align:left;font:400 13px/1.3 var(--sans);transition:background .2s var(--ease)}
-.dash:hover{background:var(--glass3)}.dash svg{flex:none;width:30px;height:30px;padding:6px;border-radius:9px;background:var(--btn);color:var(--btnfg)}
-.dash b{display:block;font:400 16px/1.2 var(--serif)}.dash small{color:var(--ink3);font-size:12px}.dash i{margin-left:auto;font-style:normal;color:var(--ink3)}
-.go{display:flex;width:100%;margin-top:8px;padding:0;border:0;border-radius:999px;background:var(--btn);color:var(--btnfg);cursor:pointer;overflow:hidden;font:600 13.5px/1 var(--sans);letter-spacing:-.01em}
-.go span{flex:1;padding:12px 16px;text-align:left}.go kbd{padding:12px;border-left:1px solid color-mix(in srgb,var(--btnfg) 20%,transparent);font:500 12px/1 var(--mono);opacity:.65}
+/* Codex buttons: gray with a 1px border; the progressive one is solid blue. */
+.btn{font:700 14px/1.4 var(--sans);cursor:pointer;border-radius:2px;border:1px solid var(--edge);background:var(--bg2);color:var(--ink);padding:5px 12px}.btn:hover{background:var(--bg)}
+.row .btn.wide{flex:1;text-align:left}
+.go{display:flex;align-items:center;width:100%;margin-top:8px;padding:0;border:1px solid var(--btn);border-radius:2px;background:var(--btn);color:var(--btnfg);cursor:pointer;overflow:hidden;font:700 14px/1.4 var(--sans)}
+.go:hover{background:var(--btnh);border-color:var(--btnh)}
+.go span{flex:1;padding:7px 12px;text-align:left}.go kbd{padding:7px 10px;border-left:1px solid color-mix(in srgb,var(--btnfg) 30%,transparent);font:12px/1.4 var(--mono);opacity:.8}
 .go:disabled{opacity:.6;cursor:default}
-.out{margin-top:10px}.out[hidden]{display:none}.out .il{font:inherit;font-weight:600;color:var(--ink);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
-.lf{margin-top:10px;padding-top:9px;border-top:1px solid var(--rule);font-size:11.5px;color:var(--ink3)}.lf kbd{font:500 11px var(--mono);border-radius:5px;box-shadow:0 0 0 1px var(--rule);padding:1px 5px}
-.lf.menus{display:flex;align-items:center;justify-content:flex-start;gap:9px;white-space:nowrap}
-.lnk{font:inherit;font-weight:500;color:var(--link);background:none;border:0;border-radius:999px;padding:2px 4px;margin:-2px 0;text-decoration:none;cursor:pointer;transition:color .15s var(--ease),background .15s var(--ease)}
-.lnk:hover{color:var(--ink);background:var(--glass2)}
-button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
-.sticker{position:absolute;right:-8px;top:-12px;width:74px;height:74px;display:grid;place-items:center;transform:rotate(9deg);filter:drop-shadow(0 2px 0 rgba(32,33,34,.18));pointer-events:none}
-.sticker svg{position:absolute;inset:0;width:100%;height:100%;fill:var(--sticker)}
-.sticker span{position:relative;font:700 11.5px/1.08 var(--sans);color:var(--sticker-ink);text-align:center;max-width:52px;letter-spacing:-.01em}
-.upd{margin:10px 0 0;font-size:12px;color:var(--ink2)}.upd a{color:var(--link);font-weight:600;text-decoration:none}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-@media (prefers-reduced-transparency:reduce){.p{background:var(--glass3);-webkit-backdrop-filter:none;backdrop-filter:none}}`;
+/* Dashboard: a box like the Main Page's, gray heading over a white body. */
+.dash{display:block;width:100%;margin-top:12px;padding:0;border:1px solid var(--rule);border-radius:0;background:var(--bg);color:var(--ink);cursor:pointer;text-align:left;font:inherit}
+.dash svg{display:none}
+.dash span{display:block}
+.dash b{display:block;padding:3px 10px;background:var(--bg3);border-bottom:1px solid var(--rule);font:700 13.5px/1.6 var(--sans)}
+.dash small{display:block;padding:6px 10px 7px;color:var(--link);font-size:13px}
+.dash:hover small{text-decoration:underline}
+.dash i{display:none}
+.out{margin-top:10px;padding:8px 10px;background:var(--bg2);border:1px solid var(--rule);font-size:13px}.out[hidden]{display:none}.out .il{font:inherit;font-weight:700;color:var(--link);background:none;border:0;padding:0;cursor:pointer}
+.lf{margin-top:10px;padding-top:8px;border-top:1px solid var(--rule);font-size:12.5px;color:var(--ink3)}.lf kbd{font:11px var(--mono);border:1px solid var(--edge);border-radius:2px;background:var(--bg2);padding:0 4px}
+.lf.menus{display:flex;align-items:center;justify-content:flex-start;gap:8px;white-space:nowrap}
+.lnk{font:inherit;color:var(--link);background:none;border:0;padding:0;margin:0;text-decoration:none;cursor:pointer}
+.lnk:hover{text-decoration:underline}
+button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+.upd{margin:10px 0 0;font-size:12.5px;color:var(--ink2)}.upd a{color:var(--link);text-decoration:none}.upd a:hover{text-decoration:underline}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}`;
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   // Auto follows the page background: dark glass over a white page reads as a black slab.
@@ -101,7 +106,7 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
         el.style.transition = 'none'; el.style.animation = 'none';
         slots = document.createElement('div');
         slots.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646';
-        slots.innerHTML = SPOTS.map((p) => { const c = corner(p, off.w, off.h); return `<i style="position:fixed;left:${c.x}px;top:${c.y}px;width:${off.w}px;height:${off.h}px;border-radius:22px;border:2px dashed rgba(51,102,204,.7);background:rgba(51,102,204,.07);box-sizing:border-box"></i>`; }).join('');
+        slots.innerHTML = SPOTS.map((p) => { const c = corner(p, off.w, off.h); return `<i style="position:fixed;left:${c.x}px;top:${c.y}px;width:${off.w}px;height:${off.h}px;border-radius:2px;border:2px dashed rgba(51,102,204,.7);background:rgba(51,102,204,.07);box-sizing:border-box"></i>`; }).join('');
         root.insertBefore(slots, root.firstChild);
       }
       const x = e.clientX - off.x, y = e.clientY - off.y;
@@ -150,13 +155,13 @@ button:focus-visible{outline:3px solid rgba(10,100,214,.45);outline-offset:1px}
     const words = viewing || !document.body ? 0 : document.body.innerText.split(/\s+/).filter(Boolean).length;
     const minutes = words >= 150 ? Math.max(1, Math.round(words / 230)) : 0;
     sh.innerHTML = `<style>${CSS}</style><div class="wrap${isDark() ? ' dark' : ''}"><div class="p" role="dialog" aria-label="Wikify">
-      <div class="hd" tabindex="0" title="Drag to move, or use the arrow keys"><b>Wikify</b><span class="ver">${esc(version)}</span><button class="ib x" title="Close" aria-label="Close">×</button></div>
+      <div class="hd" tabindex="0" title="Drag to move, or use the arrow keys"><span class="nm"><b>Wikify</b><i>The free reader</i></span><span class="ver">${esc(version)}</span><button class="ib x" title="Close" aria-label="Close">×</button></div>
       <div class="lb">
-        <div class="card${minutes ? ' has-st' : ''}"><div class="t" title="${esc(document.title)}">${esc(document.title || hostName)}</div><div class="m">${esc(hostName || 'Local file')} · <b>Web page</b></div>${minutes ? `<div class="sticker" aria-hidden="true"><svg viewBox="0 0 100 100"><polygon points="50.0,1.0 57.1,9.6 66.8,4.0 70.5,14.5 81.5,12.5 81.4,23.6 92.4,25.5 88.5,36.0 98.3,41.5 91.0,50.0 98.3,58.5 88.5,64.0 92.4,74.5 81.4,76.4 81.5,87.5 70.5,85.5 66.8,96.0 57.1,90.4 50.0,99.0 42.9,90.4 33.2,96.0 29.5,85.5 18.5,87.5 18.6,76.4 7.6,74.5 11.5,64.0 1.7,58.5 9.0,50.0 1.7,41.5 11.5,36.0 7.6,25.5 18.6,23.6 18.5,12.5 29.5,14.5 33.2,4.0 42.9,9.6"/></svg><span>${minutes} min read</span></div>` : ''}</div>
+        <div class="card${minutes ? ' has-st' : ''}"><div class="t" title="${esc(document.title)}">${esc(document.title || hostName)}</div><div class="m">From ${esc(hostName || 'a local file')} · <b>Web page</b>${minutes ? ` · ${minutes} min read` : ''}</div></div>
         <div class="row"><button class="btn wide up" title="Open a PDF from your computer">Upload a PDF…</button></div>
-        <button class="dash pv"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="8" rx="1.5"/><rect x="11" y="3" width="6" height="5" rx="1.5"/><rect x="11" y="10" width="6" height="7" rx="1.5"/><rect x="3" y="13" width="6" height="4" rx="1.5"/></svg><span><b>Dashboard</b><small>Recently read, your reading and PDFs</small></span><i>→</i></button>
         <input type="file" class="file" accept="application/pdf,.pdf" hidden>
         <button class="go"><span>${viewing ? 'Back to the page' : 'Convert this page'}</span><kbd>⌥⇧W</kbd></button>
+        <button class="dash pv"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="8" rx="1.5"/><rect x="11" y="3" width="6" height="5" rx="1.5"/><rect x="11" y="10" width="6" height="7" rx="1.5"/><rect x="3" y="13" width="6" height="4" rx="1.5"/></svg><span><b>Dashboard</b><small>Recently read, your reading and PDFs</small></span><i>→</i></button>
         <div class="card out" hidden></div>
         <p class="upd" hidden></p>
         <div class="lf menus"><button class="lnk sc">Shortcuts</button><span>·</span><button class="lnk ab">About</button></div>

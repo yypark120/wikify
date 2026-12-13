@@ -35,14 +35,13 @@ async function storeUpload(id, rec) {
   $('tab').innerHTML = canRun
     ? `<div class="t" title="${esc(tab.title)}">${esc(tab.title || host)}</div><div class="m">${esc(host || 'Local file')} · <b>${isPdf ? 'PDF' : 'Web page'}</b></div>`
     : `<span class="mut">Browser pages and the Web Store can't be converted. Upload a PDF instead.</span>`;
-  // Reading time, as the converted page's infobox counts it (230 words a minute), on a sticker.
+  // Reading time, as the converted page's infobox counts it (230 words a minute), after the source line.
   if (canRun && !isPdf) {
     chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => (document.body ? document.body.innerText.split(/\s+/).filter(Boolean).length : 0) })
       .then(([r]) => {
         const words = (r && r.result) || 0;
         if (words < 150) return;
-        $('tab').classList.add('has-st');
-        $('tab').insertAdjacentHTML('beforeend', `<div class="sticker" aria-hidden="true"><svg viewBox="0 0 100 100"><polygon points="50.0,1.0 57.1,9.6 66.8,4.0 70.5,14.5 81.5,12.5 81.4,23.6 92.4,25.5 88.5,36.0 98.3,41.5 91.0,50.0 98.3,58.5 88.5,64.0 92.4,74.5 81.4,76.4 81.5,87.5 70.5,85.5 66.8,96.0 57.1,90.4 50.0,99.0 42.9,90.4 33.2,96.0 29.5,85.5 18.5,87.5 18.6,76.4 7.6,74.5 11.5,64.0 1.7,58.5 9.0,50.0 1.7,41.5 11.5,36.0 7.6,25.5 18.6,23.6 18.5,12.5 29.5,14.5 33.2,4.0 42.9,9.6"/></svg><span>${Math.max(1, Math.round(words / 230))} min read</span></div>`);
+        $('tab').querySelector('.m')?.insertAdjacentText('beforeend', ` · ${Math.max(1, Math.round(words / 230))} min read`);
       }, () => {});
   }
   if (isPdf) $('convertLabel').textContent = 'Convert this PDF';
@@ -89,7 +88,7 @@ async function storeUpload(id, rec) {
     $('upd').hidden = false;
     $('upd').innerHTML = `Version ${esc(u.latest)} is out · <a href="https://github.com/yypark120/wikify#update" target="_blank" rel="noopener">How to update</a>`;
   }, () => {});
-  $('openViewer').onclick = () => { chrome.tabs.create({ url: viewerUrl() }); window.close(); };
+  $('dash').onclick = () => { chrome.tabs.create({ url: viewerUrl() }); window.close(); };
   $('shortcuts').onclick = () => { chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); window.close(); };
   $('about').onclick = () => {
     msg('Wikify pulls the article out of the page (Mozilla Readability), drops the ads and page furniture, and rebuilds it with an infobox, a contents list and numbered references. PDFs are read on this computer and never uploaded.');
