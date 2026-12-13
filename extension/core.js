@@ -824,6 +824,14 @@ self.WikifyCore = (() => {
     const brand = el('a', 'brand');
     brand.setAttribute('href', '#top');
     brand.append(el('span', 'wordmark', 'Wikify'), el('span', 'tagmark', 'The Wikipedia-style reader'));
+    // Like Wikipedia's logo, the wordmark leads to the main page: the Wikify dashboard, in a new tab.
+    brand.title = 'Wikify dashboard';
+    brand.addEventListener('click', (e) => {
+      const rt = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id ? chrome.runtime : null;
+      if (!rt) return;
+      e.preventDefault();
+      rt.sendMessage({ type: 'open-viewer' }).catch(() => {});
+    });
     barStart.append(menuBtn, brand);
     const search = el('form', 'search');
     search.setAttribute('role', 'search');

@@ -9,8 +9,8 @@ Chrome extension that turns the article you're reading, or a PDF you upload, int
 3. Pin Wikify. Clicking the icon opens a menu panel (on browser pages and PDFs, Chrome's own popup). Drag its header to move it: six spots appear, top, middle and bottom on either side, and it drops into the nearest; with the header focused, the arrow keys move it too. The menu has:
    - **Convert this page** (`⌥⇧W`): the overlay on the current tab. `Esc` returns to the page.
    - **Upload PDF**: opens a file picker in the menu. It works the same in Chrome's popup on browser pages and PDF tabs. Once you pick a PDF, the viewer opens in a new tab with it. Files are read locally and never uploaded.
-   - On a PDF tab, the menu converts that PDF instead (Chrome asks once per site for permission to read it).
-   - **Dashboard**: a page laid out like Wikipedia's Main Page with an upload box for PDFs, the pages and PDFs you read recently, your reading totals (articles, words, hours) and the keyboard shortcuts. The history stays in Chrome's local storage, keeps the last 60 entries and is never uploaded.
+   - On a PDF tab, the menu converts that PDF instead. Wikify reads the file from the tab itself, so no extra permission is needed; if that fails, it asks for access to the site once.
+   - **Dashboard**: a page laid out like Wikipedia's Main Page with an upload box for PDFs, the pages and PDFs you read recently, your reading totals (articles, words, hours) and the keyboard shortcuts. The history stays in Chrome's local storage, keeps the last 60 entries and is never uploaded. A PDF opened from the dashboard gets its own tab, and the Wikify wordmark at the top of any converted page brings the dashboard back.
 4. On a converted page, **Download as PDF** (next to Read) opens Chrome's print dialog on a print layout without the menus. Choose **Save as PDF**; the file name defaults to the article title, and the text stays selectable.
 
 ## Update

@@ -7,8 +7,12 @@ const looksLikePdf = (url) => /^(https?|file):/i.test(url || '') && /\.pdf($|[?#
 
 async function convertTab(tab) {
   if (!tab || tab.id == null) return { error: 'No active tab.' };
-  if (looksLikePdf(tab.url)) {
-    await chrome.tabs.create({ url: chrome.runtime.getURL('viewer.html') + '?src=' + encodeURIComponent(tab.url), index: tab.index + 1 });
+  if (looksLikePdf(tab.url) || await isPdfTab(tab)) {
+    // Read the PDF from inside its own tab while the toolbar click or shortcut gives access to it.
+    // That request is same-origin with the site's cookies, so no per-site permission prompt is needed.
+    const id = await grabPdf(tab).catch(() => null);
+    const q = id ? '?upload=' + encodeURIComponent(id) : '?src=' + encodeURIComponent(tab.url);
+    await chrome.tabs.create({ url: chrome.runtime.getURL('viewer.html') + q, index: tab.index + 1 });
     return { ok: true, pdf: true };
   }
   try {
@@ -17,6 +21,34 @@ async function convertTab(tab) {
   } catch (e) {
     return { error: String((e && e.message) || e) };
   }
+}
+
+// Chrome's PDF viewer reports the document's content type; arxiv.org/pdf/... has no .pdf suffix.
+async function isPdfTab(tab) {
+  if (!/^https?:/i.test(tab.url || '')) return false;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.contentType });
+    return r && r.result === 'application/pdf';
+  } catch (_) { return false; }
+}
+async function grabPdf(tab) {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    func: async () => {
+      const res = await fetch(location.href, { credentials: 'include' });
+      if (!res.ok) return null;
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.length > 60e6) return null;
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      return btoa(bin);
+    },
+  });
+  if (!r || !r.result) return null;
+  const id = 'tab-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const name = decodeURIComponent(new URL(tab.url).pathname.split('/').pop() || 'document') .replace(/(\.pdf)?$/i, '.pdf');
+  await storeUpload(id, { blob: new Blob([fromB64(r.result)], { type: 'application/pdf' }), name, src: tab.url, at: Date.now() });
+  return id;
 }
 
 chrome.commands.onCommand.addListener(async (cmd) => {

@@ -164,7 +164,7 @@ async function render(bytes, { fileName, sourceHref }) {
   if (root.__wikifySpy) root.__wikifySpy();
 }
 
-async function openFile(file) {
+async function openFile(file, href) {
   if (!file) return;
   if (!/pdf$/i.test(file.type) && !/\.pdf$/i.test(file.name)) {
     status('That isn\'t a PDF.', { bad: true, sub: file.name });
@@ -173,7 +173,7 @@ async function openFile(file) {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = URL.createObjectURL(file);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  await render(bytes, { fileName: file.name, sourceHref: objectUrl });
+  await render(bytes, { fileName: file.name, sourceHref: href || objectUrl });
 }
 
 async function openUrl(src) {
@@ -194,7 +194,12 @@ async function openUrl(src) {
     if (!has) {
       status(`Wikify needs permission to read ${url.hostname}.`, {
         sub: 'Chrome asks once per site. The PDF is read on this computer.',
-        action: { label: 'Allow and convert', run: async () => { if (await chrome.permissions.request({ origins }).catch(() => false)) openUrl(src); } },
+        action: { label: 'Allow and convert', run: async () => {
+          const ok = await chrome.permissions.request({ origins }).catch(() => false);
+          if (ok) return openUrl(src);
+          // Some Chromium browsers never show the prompt; say so instead of doing nothing.
+          status(`No access to ${url.hostname}.`, { bad: true, sub: 'The browser didn\'t grant it. Download the PDF and drop it on this page, or allow Wikify on all sites in the extension\'s settings.' });
+        } },
       });
     } else {
       status('Couldn\'t download this PDF.', { bad: true, sub: String((e && e.message) || e) + ' — download it and drop it here instead.' });
@@ -208,13 +213,27 @@ async function openUrl(src) {
 }
 
 // ---------- inputs ----------
-$('file').addEventListener('change', (e) => openFile(e.target.files[0]));
+// On the dashboard, a chosen or dropped PDF opens in its own tab, so the dashboard stays where it was.
+const onDashboard = () => !document.body.classList.contains('reading');
+async function openInNewTab(f) {
+  if (!f) return;
+  if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') return openFile(f);
+  const id = 'dash-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  try {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('wikify', 1); r.onupgradeneeded = () => r.result.createObjectStore('uploads'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    await new Promise((res, rej) => { const tx = db.transaction('uploads', 'readwrite'); tx.objectStore('uploads').put({ blob: f.slice(0, f.size, 'application/pdf'), name: f.name, at: Date.now() }, id); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+    db.close();
+    await chrome.tabs.create({ url: chrome.runtime.getURL('viewer.html') + '?upload=' + encodeURIComponent(id) });
+    $('file').value = '';
+  } catch (_) { openFile(f); }
+}
+$('file').addEventListener('change', (e) => (onDashboard() ? openInNewTab(e.target.files[0]) : openFile(e.target.files[0])));
 const drop = $('drop');
 ['dragenter', 'dragover'].forEach((t) => window.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => window.addEventListener(t, (e) => { e.preventDefault(); if (t === 'drop' || e.target === document.documentElement) drop.classList.remove('over'); }));
 window.addEventListener('drop', (e) => {
   const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (f) { showUpload(); openFile(f); }
+  if (f) { if (onDashboard()) openInNewTab(f); else { showUpload(); openFile(f); } }
 });
 window.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); $('file').click(); }
@@ -246,7 +265,7 @@ async function takeUpload(id) {
     return;
   }
   history.replaceState(null, '', location.pathname);
-  await openFile(new File([rec.blob], rec.name, { type: 'application/pdf' }));
+  await openFile(new File([rec.blob], rec.name, { type: 'application/pdf' }), rec.src);
 }
 
 const params = new URLSearchParams(location.search);
