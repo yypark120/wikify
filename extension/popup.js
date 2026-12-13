@@ -22,8 +22,17 @@ async function storeUpload(id, rec) {
   db.close();
 }
 
+// Wait for the tab to open before closing: closing the popup first can drop the request,
+// which is why these buttons sometimes needed a second click.
+async function openTab(url) {
+  try { await chrome.tabs.create({ url }); } finally { window.close(); }
+}
+
 (async () => {
   $('ver').textContent = chrome.runtime.getManifest().version;
+  // Bind the buttons that don't depend on the tab before any await, so an early click isn't lost.
+  $('dash').onclick = () => openTab(viewerUrl());
+  $('shortcuts').onclick = () => openTab('chrome://extensions/shortcuts');
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = (tab && tab.url) || '';
@@ -58,7 +67,7 @@ async function storeUpload(id, rec) {
     $('convertLabel').textContent = isPdf ? 'Convert this PDF' : 'Convert this page';
     // Chrome's built-in PDF viewer can't be scripted; offer the PDF route.
     msg(`Couldn't read this page. <button class="inl" id="asPdf">Open it as a PDF</button>`);
-    $('asPdf').onclick = () => { chrome.tabs.create({ url: viewerUrl(url) }); window.close(); };
+    $('asPdf').onclick = () => openTab(viewerUrl(url));
   };
   // Pick the file here, store it in the extension's IndexedDB (shared with viewer.html),
   // then open the viewer on it: no empty viewer tab first.
@@ -79,7 +88,7 @@ async function storeUpload(id, rec) {
       $('upload').disabled = false;
       $('upload').textContent = 'Upload a PDF…';
       msg(`Couldn't read ${esc(f.name)}: ${esc((e && e.message) || e)}. <button class="inl" id="pv2">Open the PDF viewer</button> and drop it there.`);
-      $('pv2').onclick = () => { chrome.tabs.create({ url: viewerUrl() }); window.close(); };
+      $('pv2').onclick = () => openTab(viewerUrl());
     }
   };
   // A newer version on GitHub.
@@ -88,8 +97,6 @@ async function storeUpload(id, rec) {
     $('upd').hidden = false;
     $('upd').innerHTML = `Version ${esc(u.latest)} is out · <a href="https://github.com/yypark120/wikify#update" target="_blank" rel="noopener">How to update</a>`;
   }, () => {});
-  $('dash').onclick = () => { chrome.tabs.create({ url: viewerUrl() }); window.close(); };
-  $('shortcuts').onclick = () => { chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); window.close(); };
   $('about').onclick = () => {
     msg('Wikify pulls the article out of the page (Mozilla Readability), drops the ads and page furniture, and rebuilds it with an infobox, a contents list and numbered references. PDFs are read on this computer and never uploaded.');
   };
