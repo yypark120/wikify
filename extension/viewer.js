@@ -226,7 +226,12 @@ async function openUrl(src) {
     }
   };
   let res;
-  try { res = await fetch(url.href, { credentials: 'include' }); } catch (e) { return fail(e); }
+  // Cookies first, for PDFs behind a sign-in. Without site access that request is subject to CORS, and
+  // hosts like arxiv.org answer "Access-Control-Allow-Origin: *", which browsers refuse for requests
+  // with cookies; the same request without cookies goes through.
+  try { res = await fetch(url.href, { credentials: 'include' }); } catch (_) {
+    try { res = await fetch(url.href, { credentials: 'omit' }); } catch (e) { return fail(e); }
+  }
   if (!res.ok) return fail(new Error(`HTTP ${res.status}`));
   const bytes = new Uint8Array(await res.arrayBuffer());
   await render(bytes, { fileName, sourceHref: url.href });
