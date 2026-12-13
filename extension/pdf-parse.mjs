@@ -1301,7 +1301,9 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       const style = (tc.styles && tc.styles[it.fontName]) || {};
       const bold = BOLD.test(fname) || /bold/i.test(style.fontFamily || '');
       const italic = ITALIC.test(fname);
-      const same = line && Math.abs(y - line.y) < Math.max(size, line.size) * 0.6 &&
+      // a radical's origin sits at its top, up to a full line size above the text it belongs to
+      const radical = /^√$/.test(it.str.trim()) && y > line?.y && y - line.y < Math.max(size, line.size) * 0.95;
+      const same = line && (Math.abs(y - line.y) < Math.max(size, line.size) * 0.6 || radical) &&
         x >= line.x1 - Math.max(size, line.size) * 1.5 && x - line.x1 < Math.max(size, line.size) * 2.5 &&
         (!line.eol || (size < line.size * 0.8 && x > line.x0 + line.size && x >= line.x1 - line.size * 1.2) ||
           (Math.abs(y - line.y) < line.size * 0.3 && x - line.x1 < line.size * 0.3 && x - line.x1 > -line.size * 0.5)); // pdf.js ends a line before a stacked sub/superscript
