@@ -27,5 +27,5 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npx -y playwright@1 install --with-deps chromium
+      - run: npx -y playwright@1 install --no-shell chromium
       - run: npm run test:e2e
