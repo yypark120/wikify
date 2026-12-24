@@ -9,6 +9,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { createWorker } from 'tesseract.js';
 import { pdfToInput } from '../extension/pdf-parse.mjs';
+import { createOcrPool, within } from '../extension/ocr-pool.mjs';
 import { buildPdf, pdfText } from './lib/build-pdf.mjs';
 
 const require = createRequire(import.meta.url);
@@ -380,6 +381,63 @@ function runWeb(html, url) {
   assert.equal(failed.input.error && failed.input.error.message, 'worker died');
   assert.equal(failed.seen.active, 0, 'Pages already in progress finish before the error is reported');
   assert(!failed.seen.pages.includes(names.length), 'No new pages after a failure');
+}
+
+// 5c. The OCR worker pool: a worker that errors or stops answering is terminated, its page is read
+// again and the run goes on with one worker
+{
+  const make = (modes) => {
+    const made = [];
+    const create = async () => {
+      const mode = modes[made.length] || 'ok';
+      const w = { mode, pages: [], dead: false, terminate: async () => { w.dead = true; },
+        recognize: (page) => {
+          w.pages.push(page);
+          if (mode === 'hang') return new Promise(() => {});
+          if (mode === 'error') return Promise.reject(new Error('boom'));
+          return new Promise((r) => setTimeout(() => r(page), 5));
+        } };
+      made.push(w);
+      return w;
+    };
+    return { made, create };
+  };
+  const pages = [1, 2, 3, 4, 5, 6, 7, 8];
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const modes of [['ok', 'hang'], ['ok', 'error'], ['hang'], ['hang', 'hang', 'hang']]) {
+      const { made, create } = make(modes);
+      const pool = createOcrPool(await create(), create, { size: 3, timeout: 100 });
+      assert.deepEqual(await Promise.all(pages.map((p) => pool.recognize(p))), pages, `pool lost a page with ${modes}`);
+      assert(made.filter((w) => !w.dead).length === 1, `expected one worker left with ${modes}`);
+      assert(made.filter((w) => w.mode !== 'ok').every((w) => w.dead), 'failed workers are terminated');
+      await pool.close();
+      assert(made.every((w) => w.dead), 'close() terminates every worker');
+    }
+    // every worker is dead: the run ends with an error instead of hanging
+    const { made, create } = make(Array(99).fill('hang'));
+    const pool = createOcrPool(await create(), create, { size: 2, timeout: 50 });
+    const results = await Promise.allSettled(pages.map((p) => pool.recognize(p)));
+    assert(results.every((r) => r.status === 'rejected'));
+    assert(made.length <= 4, 'one page failing twice ends the run for all of them');
+    await pool.close();
+    assert(made.every((w) => w.dead));
+    // extra workers that can't start: only one is tried, since its thread can't be stopped
+    let tries = 0;
+    const lone = make([]);
+    const solo = createOcrPool(await lone.create(), async () => { tries++; throw new Error('no memory'); }, { size: 4 });
+    assert.deepEqual(await Promise.all(pages.map((p) => solo.recognize(p))), pages);
+    assert.equal(tries, 1);
+    await solo.close();
+    // a worker that only turns up after the timeout is terminated too
+    let terminated = false;
+    await assert.rejects(within(new Promise((r) => setTimeout(() => r({ terminate: async () => { terminated = true; } }), 30)), 5));
+    await new Promise((r) => setTimeout(r, 50));
+    assert(terminated);
+  } finally {
+    console.warn = warn;
+  }
 }
 
 // 6. The vendored browser OCR bundle exports only a default object: the viewer must not

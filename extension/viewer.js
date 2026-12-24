@@ -1,5 +1,6 @@
 import * as pdfjs from './vendor/pdfjs/pdf.min.mjs';
 import { pdfToInput } from './pdf-parse.mjs';
+import { createOcrPool, within, OCR_TIMEOUT } from './ocr-pool.mjs';
 
 pdfjs.GlobalWorkerOptions.workerSrc = chrome.runtime.getURL('vendor/pdfjs/pdf.worker.min.mjs');
 
@@ -86,77 +87,48 @@ const OCR_WORKERS = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcur
 
 async function render(bytes, { fileName, sourceHref }) {
   status('Reading PDF…', { pct: 0, sub: fileName });
-  const workers = [];
-  const idle = [];
-  const waiting = [];
-  const release = (w) => { const next = waiting.shift(); if (next) next(w); else idle.push(w); };
-  const acquire = () => (idle.length ? Promise.resolve(idle.pop()) : new Promise((resolve) => waiting.push(resolve)));
+  let pool = null;
   let started = null;
-  let closed = false;
   let done = 0;
   let langNames = '';
   const startWorkers = async (n) => {
     const codes = await ocrLangs();
     const mod = await import('./vendor/tesseract/tesseract.esm.min.js');
     const create = mod.createWorker || (mod.default && mod.default.createWorker);
-    // createWorker never settles when a language fails to load and gives no handle to stop its thread
-    // then, so take the thread as it is spawned (synchronously, inside create) and reject from the
-    // error handler
-    const createWorker = (lang, oem, options) => {
-      const NativeWorker = window.Worker;
-      let thread = null;
-      window.Worker = class extends NativeWorker { constructor(...args) { super(...args); thread = this; } };
-      return new Promise((resolve, reject) => {
-        try { create(lang, oem, { ...options, errorHandler: reject }).then(resolve, reject); } finally { window.Worker = NativeWorker; }
-      }).catch((e) => { if (thread) thread.terminate(); throw e; });
-    };
+    // createWorker never settles when a language fails to load, so reject from its error handler
+    const createWorker = (lang, oem, options) => new Promise((resolve, reject) => create(lang, oem, { ...options, errorHandler: reject }).then(resolve, reject));
     // corePath is a folder, so the library picks the relaxed-SIMD, SIMD or plain core this browser supports
     const base = { workerBlobURL: false, workerPath: chrome.runtime.getURL('vendor/tesseract/worker.min.js'), corePath: chrome.runtime.getURL('vendor/tesseract') };
     const local = { ...base, langPath: chrome.runtime.getURL('vendor/tesseract'), cacheMethod: 'none' };
     let first;
     let lang = 'eng';
     let options = local;
-    if (codes.length === 1 && codes[0] === 'eng') first = await createWorker(lang, 1, options);
+    if (codes.length === 1 && codes[0] === 'eng') first = await within(createWorker(lang, 1, options), OCR_TIMEOUT);
     else {
       // Tesseract fetches each language from jsDelivr once and keeps it in IndexedDB
       const logger = (m) => { if (m && m.status === 'loading language traineddata' && m.progress < 1) status('Loading text recognition data…', { pct: m.progress, sub: `${codes.map((c) => OCR_LANGS[c] || c).join(', ')} · downloaded once, then kept on this computer. The PDF stays here.` }); };
       try {
         lang = codes.join('+');
         options = { ...base, cacheMethod: 'write' };
-        first = await createWorker(lang, 1, { ...options, logger });
+        first = await within(createWorker(lang, 1, { ...options, logger }), OCR_TIMEOUT);
       } catch (e) {
         console.warn('[wikify] OCR languages unavailable, using English:', e);
         codes.splice(0, codes.length, 'eng');
         lang = 'eng';
         options = local;
-        first = await createWorker(lang, 1, options);
+        first = await within(createWorker(lang, 1, options), OCR_TIMEOUT);
       }
     }
     langNames = codes.map((c) => OCR_LANGS[c] || c).join(', ');
-    workers.push(first);
-    release(first);
-    // The others join as they become ready (the language is cached by now). One that fails to
-    // start is left out, and the pages are read by the rest.
-    for (let i = 1; i < Math.min(OCR_WORKERS, n); i++) {
-      createWorker(lang, 1, options).then((w) => {
-        if (closed) return w.terminate();
-        workers.push(w);
-        return release(w);
-      }).catch((e) => console.warn('[wikify] extra OCR worker unavailable:', e));
-    }
+    // the other workers start in the background (the language is cached by now)
+    pool = createOcrPool(first, () => createWorker(lang, 1, options), { size: Math.min(OCR_WORKERS, n) });
   };
   const progress = (n) => status('Running local OCR…', { pct: done / n, sub: `${fileName} · page ${Math.min(n, done + 1)} of ${n} (on-device${langNames ? ', ' + langNames : ''})` });
   const ocr = async (canvas, p, n) => {
     // while the first worker is still loading, leave its download message on screen
-    if (!started || workers.length) progress(n);
+    if (!started || pool) progress(n);
     await (started || (started = startWorkers(n)));
-    const worker = await acquire();
-    let data;
-    try {
-      ({ data } = await worker.recognize(canvas, {}, { blocks: true }));
-    } finally {
-      release(worker);
-    }
+    const { data } = await pool.recognize(canvas);
     done++;
     status('Running local OCR…', { pct: done / n, sub: `${fileName} · page ${done} of ${n} (on-device)` });
     const out = [];
@@ -190,8 +162,7 @@ async function render(bytes, { fileName, sourceHref }) {
     status(pw ? 'This PDF is password protected.' : 'Couldn\'t read this PDF.', { bad: true, sub: pw ? 'Remove the password and try again.' : String((e && e.message) || e) });
     return;
   } finally {
-    closed = true;
-    await Promise.all(workers.map((w) => w.terminate().catch(() => {})));
+    if (pool) await pool.close();
   }
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;inset:0';
