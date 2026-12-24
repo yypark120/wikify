@@ -27,8 +27,16 @@ function runWeb(html, url) {
   const input = w.WikifyExtract(w.document, url);
   assert(input, `WikifyExtract returned null for ${url}`);
   const root = w.WikifyCore.build(input, { doc: w.document, theme: 'light' });
-  const res = { root, content: root.querySelector('.content'), window: w };
-  return res;
+  return { root, content: root.querySelector('.content'), window: w };
+}
+
+function parsePdf(bytes, fileName, extra) {
+  return pdfToInput(pdfjs, bytes, {
+    fileName,
+    makeCanvas: (w, h) => createCanvas(w, h),
+    standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
+    ...extra,
+  });
 }
 
 // 1. Web: English article with TeX math, CNBC-style chart widget, WHO-style nested headings, and citations
@@ -74,7 +82,6 @@ function runWeb(html, url) {
   assert(!text.includes('Advertisement'), 'Ad label should be stripped');
   assert(!text.includes('Related Articles'), 'Junk section heading should be stripped');
 
-  // MathML checks
   const eq = content.querySelector('.wk-eq');
   assert(eq, 'Display equation wrapper .wk-eq should exist');
   assert(eq.querySelector('math[display="block"]'), 'Display MathML should exist');
@@ -82,7 +89,6 @@ function runWeb(html, url) {
   assert(content.querySelector('menclose[notation~="box"]'), '\\boxed should render <menclose notation="box">');
   assert(content.querySelector('menclose[notation~="updiagonalstrike"]'), '\\cancel should render <menclose>');
 
-  // Heading hierarchy & See also
   const heads = [...content.querySelectorAll('h2, h3')].map((h) => `${h.tagName}:${squash(h.textContent)}`);
   assert(heads.includes('H2:Major Findings'), 'Topic li should be H2');
   assert(heads.includes('H3:Subgroup Analysis'), 'Subtopic should be H3 under H2');
@@ -204,10 +210,8 @@ function runWeb(html, url) {
   s1 += pdfText(352, 565, 9, 'F1', 'that should render inside a blockquote after');
   s1 += pdfText(352, 552, 9, 'F1', 'the main paragraph finishes cleanly.');
   s1 += pdfText(352, 535, 9, 'F1', 'Key details remain intact inside the box.');
-  // Continue main text below sidebar
   s1 += pdfText(72, 430, 14, 'F2', '2. Results');
   s1 += pdfText(72, 408, 10, 'F1', 'Table 1: Model accuracy and latency across benchmarks.');
-  // Ruled table at y=280..390
   s1 += '0.5 w 72 390 m 480 390 l S 72 372 m 480 372 l S 72 320 m 480 320 l S\n';
   s1 += pdfText(76, 376, 10, 'F2', 'Model');
   s1 += pdfText(220, 376, 10, 'F2', 'Accuracy');
@@ -223,11 +227,7 @@ function runWeb(html, url) {
   s1 += pdfText(340, 324, 10, 'F1', '21.5 ms');
 
   const bytes = buildPdf([{ stream: s1 }]);
-  const input = await pdfToInput(pdfjs, bytes, {
-    fileName: 'benchmark.pdf',
-    makeCanvas: (w, h) => createCanvas(w, h),
-    standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
-  });
+  const input = await parsePdf(bytes, 'benchmark.pdf');
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   const w = dom.window;
   w.matchMedia = () => ({ matches: false });
@@ -258,11 +258,7 @@ function runWeb(html, url) {
   st += pdfText(390, 616, 9, 'F2', 'Field Notes');
   ['Volunteers counted birds at dawn', 'on twelve transects and logged', 'the totals in the shared sheet', 'before the morning briefing ended.', 'Counts rose in late spring.']
     .forEach((t, i) => { st += pdfText(390, 600 - i * 11, 8, 'F1', t); });
-  const input = await pdfToInput(pdfjs, buildPdf([{ stream: st }]), {
-    fileName: 'station.pdf',
-    makeCanvas: (w, h) => createCanvas(w, h),
-    standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
-  });
+  const input = await parsePdf(buildPdf([{ stream: st }]), 'station.pdf');
   const dom = new JSDOM(`<!doctype html><body>${input.html}</body>`);
   const bq = dom.window.document.querySelector('blockquote');
   assert(bq, 'Unboxed sidebar should render as <blockquote>');
@@ -326,12 +322,7 @@ function runWeb(html, url) {
   };
   let input;
   try {
-    input = await pdfToInput(pdfjs, bytes, {
-      fileName: 'scanned-memo.pdf',
-      makeCanvas: (w, h) => createCanvas(w, h),
-      standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/',
-      ocr,
-    });
+    input = await parsePdf(bytes, 'scanned-memo.pdf', { ocr });
   } finally {
     if (worker) await worker.terminate();
   }

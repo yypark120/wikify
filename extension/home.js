@@ -4,7 +4,6 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const num = (n) => n.toLocaleString('en-US');
-  const day = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return ''; } };
   const viewerFor = (u) => chrome.runtime.getURL('viewer.html') + '?src=' + encodeURIComponent(u);
 
@@ -40,7 +39,7 @@
       const href = h.kind === 'pdf' ? (web ? viewerFor(h.url) : '') : h.url;
       const title = href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(h.title || 'Untitled')}</a>` : `<span class="na" title="A local file. Drop it here again to reread it.">${esc(h.title || 'Untitled')}</span>`;
       const where = h.kind === 'pdf' && !web ? 'Local PDF' : hostOf(h.url);
-      return `<li data-ts="${h.ts}"><span class="k ${h.kind === 'pdf' ? 'pdf' : 'page'}">${h.kind === 'pdf' ? 'PDF' : 'WEB'}</span>${title}<span class="m">${esc(where)}${h.words ? ' · ' + num(h.words) + ' words' : ''}</span><span class="d">${day(h.ts)}</span><button class="rm" type="button" title="Remove from this list" aria-label="Remove ${esc(h.title || 'Untitled')} from recently read">×</button></li>`;
+      return `<li data-ts="${h.ts}">${title}<span class="m">${esc(where)}${h.words ? ' · ' + num(h.words) + ' words' : ''}</span><button class="rm" type="button" title="Remove from this list" aria-label="Remove ${esc(h.title || 'Untitled')} from recently read">×</button></li>`;
     }).join('');
 
     $('recentClear').hidden = !history.length;

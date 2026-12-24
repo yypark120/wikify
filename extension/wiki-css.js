@@ -12,14 +12,11 @@ self.__WIKIFY_CSS = String.raw`
   --bg: #ffffff;
   --text: #202122;
   --muted: #54595d;
-  --subtle: #72777d;
   --link: #3366cc;
   --link-visited: #6a60b0;
   --border: #a2a9b1;
   --border-soft: #c8ccd1;
-  --border-faint: #eaecf0;
   --box-bg: #f8f9fa;
-  --box-head: #eaecf0;
   --th: #eaecf0;
   --flash: #eaf3ff;
   --hl: #fc3;
@@ -41,14 +38,11 @@ self.__WIKIFY_CSS = String.raw`
   --bg: #101418;
   --text: #eaecf0;
   --muted: #a2a9b1;
-  --subtle: #a2a9b1;
   --link: #88a3e8;
   --link-visited: #a799cd;
   --border: #72777d;
   --border-soft: #54595d;
-  --border-faint: #27292d;
   --box-bg: #202122;
-  --box-head: #27292d;
   --th: #27292d;
   --flash: #1c3556;
   --hl: #7a5d00;
@@ -233,7 +227,6 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 }
 .content code { font: .875em var(--mono); background: var(--box-bg); border: 1px solid var(--border-soft); border-radius: 2px; padding: 1px 4px; }
 .content pre code { border: 0; padding: 0; background: none; }
-.content hr { border: 0; border-top: 1px solid var(--border); margin: 1.2em 0; clear: both; }
 .content picture { display: contents; }
 
 .table-wrap { overflow-x: auto; margin: 1em 0; clear: right; }
@@ -266,7 +259,6 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 .thumbinner { padding: 3px; border: 1px solid var(--border-soft); background: var(--box-bg); font-size: 88%; overflow: hidden; }
 .thumbinner img { display: block; width: 100%; height: auto; border: 1px solid var(--border-soft); background: #fff; }
 .thumbcaption { padding: 3px; line-height: 1.4em; text-align: left; }
-.mwe-math-element { text-align: center; margin: .5em 0 .8em; overflow-x: auto; }
 .wk-eq { position: relative; display: flex; align-items: center; justify-content: center; margin: .6em 0 .8em; padding: 0 3.2em; overflow-x: auto; }
 .wk-eq > math[display="block"] { margin: 0; }
 .wk-eqno { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
@@ -357,7 +349,6 @@ sup.ref a { color: var(--link); }
   .thumb, .infobox, .wikitable, figure, img, .wk-eq { break-inside: avoid; }
   .table-wrap { overflow: visible; }
   .references { column-width: auto; columns: 2; }
-  .footer { border-top: 1px solid #c8ccd1; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 @page { margin: 16mm 14mm; }

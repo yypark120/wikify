@@ -37,7 +37,6 @@ const BBFONT = /msbm|bbold|dsrom|doublestruck/i;
 const MATH_FUNCS = /^(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|det|dim|ker|deg|gcd|arg|min|max|sup|inf|lim|argmax|argmin|softmax|sigmoid|tr|diag|rank|sgn|var|cov|mod|Pr|Concat|MultiHead|Attention|FFN|LayerNorm|ReLU|relu|head)$/;
 const MO_MAP = { '-': '−', '*': '∗', "'": '′' };
 const BB = { C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ' };
-const mathEsc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const bbChar = (ch) => BB[ch] || (/[A-Z]/.test(ch) ? String.fromCodePoint(0x1D538 + ch.charCodeAt(0) - 65) : ch);
 const CAL = { B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ' };
 const calChar = (ch) => CAL[ch] || String.fromCodePoint(0x1D49C + ch.charCodeAt(0) - 65);
@@ -59,19 +58,18 @@ function mathTokens(q) {
       if (bb) { out.push(...[...t].map((c) => `<mi>${bbChar(c)}</mi>`)); continue; }
       if (bold) { out.push(...[...t].map((c) => `<mi>${boldChar(c)}</mi>`)); continue; }
       if (/cmsy|cmbsy/i.test(q.font || '') && /^[A-Z]$/.test(t)) { out.push(`<mi>${calChar(t)}</mi>`); continue; }
-      if (upright && MATH_WORDS.test(t)) { out.push(`<mtext>\u00a0${mathEsc(t)}\u00a0</mtext>`); continue; }
-      if (t.length > 1 && (upright || MATH_FUNCS.test(t))) out.push(`<mi>${mathEsc(t)}</mi>`); // multi-letter: upright by default
-      else if (upright) out.push(...[...t].map((c) => `<mi mathvariant="normal">${mathEsc(c)}</mi>`));
-      else out.push(...[...t].map((c) => `<mi>${mathEsc(c)}</mi>`));
-    } else if (/^[()[\]{}|‖⟨⟩]$/.test(t) && !/cmex/i.test(q.font || '')) out.push(`<mo stretchy="false">${mathEsc(t)}</mo>`);
-    else out.push(`<mo>${mathEsc(MO_MAP[t] || t)}</mo>`);
+      if (upright && MATH_WORDS.test(t)) { out.push(`<mtext>\u00a0${esc(t)}\u00a0</mtext>`); continue; }
+      if (t.length > 1 && (upright || MATH_FUNCS.test(t))) out.push(`<mi>${esc(t)}</mi>`); // multi-letter: upright by default
+      else if (upright) out.push(...[...t].map((c) => `<mi mathvariant="normal">${esc(c)}</mi>`));
+      else out.push(...[...t].map((c) => `<mi>${esc(c)}</mi>`));
+    } else if (/^[()[\]{}|‖⟨⟩]$/.test(t) && !/cmex/i.test(q.font || '')) out.push(`<mo stretchy="false">${esc(t)}</mo>`);
+    else out.push(`<mo>${esc(MO_MAP[t] || t)}</mo>`);
   }
   return out;
 }
 
 // parts (no spaces) -> MathML, using size and baseline to find scripts and stacked fractions
 function buildMath(ps, line) {
-  if (!ps.length) return '';
   // top level: measure against the text line (a run may be all scripts, e.g. an inline fraction)
   const refSize = line ? line.size : Math.max(...ps.map((q) => q.size));
   const ref = line || ps.find((q) => q.size >= refSize * 0.95 && /[\p{L}\d]/u.test(q.str)) || ps.find((q) => q.size >= refSize * 0.95);
@@ -122,12 +120,11 @@ function buildMath(ps, line) {
 // codes), so the caller keeps the cropped image.
 const CMEX_OK = /^[()[\]{}|‖⟨⟩∑∏∐∫∬∮⋃⋂⨁⨂⨀√⌊⌋⌈⌉/\\∣^~ˆ˜]+$/;
 function displayMath(parts, bars) {
-  const why = (r) => { if (globalThis.WK_EQDBG) console.log('EQ-FALLBACK', r, parts.map((q) => `${q.str}|${(q.font || '').replace(/^\w+\+/, '')}`).join(' ')); return null; };
   if (!parts.length) return null;
   for (const q of parts) {
-    if (/[\uE000-\uF8FF\uFFFD\u0000-\u001F]/.test(q.str)) return why('private-use glyph');
-    if (/cmex|mt-?extra|maths_extension/i.test(q.font || '') && !CMEX_OK.test(q.str.trim())) return why('unmapped big symbol ' + q.str);
-    if (/[ðÞ¼þÀ“”‘’`]/.test(q.str)) return why('unmapped symbol font'); // ð for (, “ for =, ` for +
+    if (/[\uE000-\uF8FF\uFFFD\u0000-\u001F]/.test(q.str)) return null;
+    if (/cmex|mt-?extra|maths_extension/i.test(q.font || '') && !CMEX_OK.test(q.str.trim())) return null; // unmapped big symbol
+    if (/[ðÞ¼þÀ“”‘’`]/.test(q.str)) return null; // unmapped symbol font: ð for (, “ for =, ` for +
   }
   const used = new Set();
   const maxSize = Math.max(...parts.map((q) => q.size));
@@ -157,9 +154,7 @@ function displayMath(parts, bars) {
         members = [...above, ...under];
       } else continue;
       ps = ps.filter((q) => !members.includes(q));
-      const base = members.filter((q) => q.size >= maxSize * 0.8);
       ps.push({ str: '', mml, x: b.x0 - (rad ? rad.w : 0), w: b.x1 - b.x0 + (rad ? rad.w : 0), y: by - maxSize * 0.25, size: maxSize, font: '' });
-      void base;
     }
     ps.sort((a, b) => a.x - b.x);
     // rows: baselines of full-size items more than a line apart
@@ -188,8 +183,8 @@ function displayMath(parts, bars) {
   try {
     const body = layout(parts, bars);
     // a long bar nobody claimed means a structure we did not understand
-    if (bars.some((b) => !used.has(b) && (b.x1 - b.x0) > maxSize * 1.5)) return why('unclaimed bar');
-    if (!body || !/<m[ion]/.test(body)) return why('empty');
+    if (bars.some((b) => !used.has(b) && (b.x1 - b.x0) > maxSize * 1.5)) return null;
+    if (!body || !/<m[ion]/.test(body)) return null;
     return `<math display="block"><mrow>${mergeNumbers(body)}</mrow></math>`;
   } catch (_) { return null; }
 }
@@ -324,9 +319,9 @@ function findFigures(boxes, lines, pw, ph) {
   const band = (b) => (b.y0 > ph * 0.9 || b.y1 < ph * 0.07) && (b.y1 - b.y0) < ph * 0.08;
   boxes = boxes.filter((b) => !band(b));
   lines = lines.filter((l) => !(l.y > ph * 0.92 || l.y < ph * 0.06));
-  const sizes0 = lines.filter((l) => l.text.length > 40).map((l) => l.size);
-  const bodySize0 = median(sizes0) || 10;
-  const longW0 = median(lines.filter((l) => l.text.length > 50).map((l) => l.x1 - l.x0)) || pw * 0.4;
+  const sizes = lines.filter((l) => l.text.length > 40).map((l) => l.size);
+  const bodySize = median(sizes) || 10;
+  const longW = median(lines.filter((l) => l.text.length > 50).map((l) => l.x1 - l.x0)) || pw * 0.4;
   // large shaded/ruled boxes enclosing running prose (sidebars, callout boxes) are text containers,
   // not figure primitives: pull them out before clustering so charts inside a callout stay separate
   const proseBoxes = [];
@@ -339,7 +334,7 @@ function findFigures(boxes, lines, pw, ph) {
       const lb = lineBox(l), cx = (lb.x0 + lb.x1) / 2, cy = (lb.y0 + lb.y1) / 2;
       return cx > b.x0 && cx < b.x1 && cy > b.y0 && cy < b.y1;
     });
-    const proseIn = inside.filter((l) => l.size >= bodySize0 * 0.85 && words(l.text) >= 6 && /\p{Ll}{3}/u.test(l.text) && !CAPTION.test(l.text) && !SOURCE.test(l.text));
+    const proseIn = inside.filter((l) => l.size >= bodySize * 0.85 && words(l.text) >= 6 && /\p{Ll}{3}/u.test(l.text) && !CAPTION.test(l.text) && !SOURCE.test(l.text));
     const innerPrims = boxes.filter((o) => o !== b && o.x0 >= b.x0 - 2 && o.x1 <= b.x1 + 2 && o.y0 >= b.y0 - 2 && o.y1 <= b.y1 + 2).length;
     if (proseIn.length >= 6 && (w * h > pw * ph * 0.4 || innerPrims < 6) && !textTable(inside)) {
       bgBoxes.add(b);
@@ -397,9 +392,6 @@ function findFigures(boxes, lines, pw, ph) {
     if (capPrev && !closed && Math.abs(l.size - capPrev.size) < 0.4 && capPrev.y - l.y > 0 && capPrev.y - l.y < l.size * 1.7 &&
       Math.abs(l.x0 - capFirst.x0) < l.size * 1.5) { l.capLine = true; capPrev = l; } else capPrev = capFirst = null;
   }
-  const sizes = lines.filter((l) => l.text.length > 40).map((l) => l.size);
-  const bodySize = median(sizes) || 10;
-  const longW = median(lines.filter((l) => l.text.length > 50).map((l) => l.x1 - l.x0)) || pw * 0.4;
   const figs = [];
   for (const c of comps) {
     const w = c.x1 - c.x0, h = c.y1 - c.y0;
@@ -785,16 +777,12 @@ function ruledTable(ls, rules, box) {
 
 // Positioned text lines -> { html, note } for <table>, or null when they do not form a clean grid.
 function textTable(ls) {
-  if (ls.length < 6 && lineSegments(ls).length < 6) return null; // OCR rows come as one line each
   ls = ls.slice().sort((a, b) => b.y - a.y || a.x0 - b.x0);
   // strip trailing Source:/Note: block inside a boxed exhibit so it becomes a table note, not broken rows
   let noteLines = [];
   const srcIdx = ls.findIndex((l, i) => i >= 3 && SOURCE.test(l.text));
   if (srcIdx !== -1) { noteLines = ls.slice(srcIdx); ls = ls.slice(0, srcIdx); }
-  if (ls.length < 6 && lineSegments(ls).length < 6) return null;
   if (ls.some((l) => /[⎡⎣⎤⎦]/.test(l.text))) return null; // multi-row bracket diagrams stay images
-
-  const cellHtml = tableCellHtml;
 
   // cells: split each line where its glyph runs leave a wide gap; tiny scripts stay attached
   const cells = lineSegments(ls);
@@ -853,7 +841,7 @@ function textTable(ls) {
     const out = bands.map(() => null);
     for (const g of r.cells) {
       const [a, b] = colOf(g);
-      const html = cellHtml(g.parts, g.line);
+      const html = tableCellHtml(g.parts, g.line);
       if (out[a]) { out[a].str += ' ' + g.str; out[a].html += ' ' + html; out[a].x0 = Math.min(out[a].x0, g.x0); out[a].x1 = Math.max(out[a].x1, g.x1); continue; }
       out[a] = { str: g.str, html, span: b - a + 1, bold: g.bold, x0: g.x0, x1: g.x1 };
       for (let k = a + 1; k <= b; k++) out[k] = out[k] || { skip: true };
@@ -915,18 +903,16 @@ function textTable(ls) {
     });
   }
   const nCols = keepCols.length;
-  const nCells = grid.reduce((s, r) => s + r.cells.filter((c) => c && !c.skip).length, 0);
   const minFill = grid.length >= 4 && multiRows.length >= rows.length * 0.6 ? 0.22 : 0.42;
-  if (nCells < grid.length * nCols * minFill) return null;
   const allCells = grid.flatMap((r) => r.cells.filter((c) => c && !c.skip));
+  if (allCells.length < grid.length * nCols * minFill) return null;
   if (allCells.reduce((s, c) => s + c.str.length, 0) / allCells.length > 75) return null;
   if (allCells.filter((c) => c.str.length > 220).length) return null;
   // header rows: the rows above the first one that is mostly numeric/values (or the first row)
   const numeric = (c) => c && !c.skip && (/^[-−–+]?[$€£¥]?\(?[\d.,]+(?:\s*[–-]\s*[\d.,]+)?\)?\s*(?:%|gb|mb|tb|kb|ms|s|k|m|b|x|×)?[*†‡a-z,]*$/i.test(c.str) ||
     /^[✔✓✗×—–-]+$|^n\/?a$/i.test(c.str) || /^\$\d[\d.,]*\s*\/\s*\w+$/i.test(c.str) || /^\d[\d.,]*\s*(?:%|gb|mb|tb|kb)\b/i.test(c.str));
   let head = grid.findIndex((r) => r.cells.filter(numeric).length >= Math.max(1, r.cells.filter((c) => c && !c.skip).length * 0.45));
-  if (head <= 0) head = 1;
-  if (head > 3) head = 1;
+  if (head <= 0 || head > 3) head = 1;
   // header rows: text wrapped onto a second line folds into the cell below it; a row further
   // up with fewer cells is a group header ("Storage amount" over Free | First paid tier)
   for (let i = head - 2; i >= 0; i--) {
@@ -1065,7 +1051,7 @@ const CAP_CUT = { a: 0.61, b: 0.61, c: 0.53, d: 0.64, g: 0.64, h: 0.64, k: 0.53,
 function fixMappedCapitals(items) {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    if (!it || it.str.length !== 1 || !(it.str in CAP_CUT)) continue;
+    if (it.str.length !== 1 || !(it.str in CAP_CUT)) continue;
     const size = Math.hypot(it.transform[0], it.transform[1]) || it.height;
     if (!size || it.width / size < CAP_CUT[it.str]) continue;
     const next = items[i + 1], prev = items[i - 1];
@@ -1169,16 +1155,14 @@ function unshout(text, cases) {
   // names the text spells in capitals ("Zoom Video Communications") first, longest first
   const keep = [];
   let t0 = text;
-  if (cases.phrases) {
-    const ws = text.match(/\p{L}[\p{L}'’]*/gu) || [];
-    for (let n = 4; n >= 2; n--) {
-      for (let i = 0; i + n <= ws.length; i++) {
-        const key = ws.slice(i, i + n).join(' ').toLowerCase();
-        const form = cases.phrases.get(key);
-        if (!form || /^(the|a|an|this|our|we|it|in|on|at|of)\b/i.test(form)) continue;
-        const re = new RegExp(ws.slice(i, i + n).map((w) => w.replace(/[’']/g, "['’]")).join('\\s+'), 'u');
-        t0 = t0.replace(re, () => { keep.push(form); return `\u0000${keep.length - 1}\u0000`; });
-      }
+  const ws = text.match(/\p{L}[\p{L}'’]*/gu) || [];
+  for (let n = 4; n >= 2; n--) {
+    for (let i = 0; i + n <= ws.length; i++) {
+      const key = ws.slice(i, i + n).join(' ').toLowerCase();
+      const form = cases.phrases.get(key);
+      if (!form || /^(the|a|an|this|our|we|it|in|on|at|of)\b/i.test(form)) continue;
+      const re = new RegExp(ws.slice(i, i + n).map((w) => w.replace(/[’']/g, "['’]")).join('\\s+'), 'u');
+      t0 = t0.replace(re, () => { keep.push(form); return `\u0000${keep.length - 1}\u0000`; });
     }
   }
   text = t0;
@@ -1233,9 +1217,7 @@ const SPACING_ACCENT = { '\u00A8': '\u0308', '\u00B4': '\u0301', '\u02C6': '\u03
 function joinSpacingAccents(items) {
   const re = /([A-Za-z\u0131])([\u00A8\u00B4\u02C6\u02DC\u02DA\u00B8\u02C7])/g;
   items.forEach((it, i) => {
-    if (typeof it.str !== 'string') return;
     if (re.test(it.str)) it.str = it.str.replace(re, (_, c, a) => (c === '\u0131' ? 'i' : c) + SPACING_ACCENT[a]).normalize('NFC');
-    re.lastIndex = 0;
     const prev = items[i - 1];
     const lead = /^([\u00A8\u00B4\u02C6\u02DC\u02DA\u02C7]) ?/.exec(it.str);
     if (lead && prev && /[A-Za-z]$/.test(prev.str || '')) {
@@ -1276,14 +1258,13 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     for (const a of await page.getAnnotations().catch(() => [])) {
       if (a && a.subtype === 'Link' && a.url && /^https?:/i.test(a.url) && !links.has(a.url)) links.set(a.url, a.url);
     }
-    if (p === 1) firstPageRaw = tc.items.map((i) => i.str || '').join(' ');
+    if (p === 1) firstPageRaw = tc.items.map((i) => i.str).join(' ');
 
     const lines = [];
     let line = null;
     const flush = () => { if (line && squash(line.text)) lines.push(line); line = null; };
     const upright = []; // text turned 90° (reading upwards): table column headers, axis labels, margin stamps
     for (const it of tc.items) {
-      if (typeof it.str !== 'string') continue;
       const [a, b, c, d, e, f] = it.transform;
       if (Math.abs(b) > Math.abs(a) * 0.5 || Math.abs(c) > Math.abs(d) * 0.5) { // rotated (arXiv stamp, axis labels)
         if (b > 0 && c < 0 && Math.abs(a) < b * 0.1 && it.str.trim()) upright.push({ str: it.str, x: e, y: f, size: b, w: it.width || 0 });
@@ -1775,10 +1756,8 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     }
     const lvl = isBoxHead ? 2 : isCaption ? 0 : headingLevel(l, inRefs);
     if (lvl) {
-      {
-        endBlock();
-        cur = { type: 'h', level: lvl, size: l.size, lines: [{ ...l, html: esc(t) }] };
-      }
+      endBlock();
+      cur = { type: 'h', level: lvl, size: l.size, lines: [{ ...l, html: esc(t) }] };
       inRefs = REFS.test(t) ? true : (lvl === 2 ? false : inRefs);
       if (inRefs) seenRefs = true;
       prev = l;
@@ -1851,8 +1830,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       }
       if (Math.abs(l.size - prev.size) > body * 0.15 && cur.type !== 'cap') brk = true;
     }
-    if (cur && cur.type === 'cap' && !((l.size < body * 0.95 || l.capLine) && prev && prev.page === l.page && prev.y - l.y < l.size * 2)) brk = true;
-    else if (cur && cur.type === 'cap') brk = false;
+    if (cur && cur.type === 'cap') brk = !((l.size < body * 0.95 || l.capLine) && prev && prev.page === l.page && prev.y - l.y < l.size * 2);
     if (brk) { endBlock(); cur = { type: 'p', lines: [] }; }
     cur.lines.push({ ...l, html });
     prev = l;
@@ -1936,7 +1914,6 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     }
     if (!b.lines.length) continue;
     if (b.type === 'sidebar') {
-      flushFigs();
       closeRefs();
       const sbBody = median(b.lines.map((l) => l.size)) || body;
       const parts = [];

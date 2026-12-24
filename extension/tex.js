@@ -38,7 +38,6 @@
   const LIMITS = /^(min|max|sup|inf|lim|liminf|limsup|argmax|argmin|Pr|det|gcd)$/;
   const ACCENT = { hat: '^', widehat: '^', bar: '¯', overline: '¯', tilde: '~', widetilde: '~', vec: '→', dot: '˙', ddot: '¨', check: 'ˇ', breve: '˘', acute: '´', grave: '`', overrightarrow: '→' };
   const SPACE = { ',': '0.167em', ':': '0.222em', '>': '0.222em', ';': '0.278em', ' ': '0.25em', quad: '1em', qquad: '2em', enspace: '0.5em', thinspace: '0.167em', '!': '0' };
-  const IGNORE_UNUSED = /^(displaystyle|textstyle|scriptstyle|limits|nolimits|big|Big|bigg|Bigg|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr|left|right|middle|nonumber|notag|label|tag|mathstrut|strut|rm|bf|it|cal|bm|boldsymbol|pmb|mathbf|mathrm|mathit|mathbb|mathcal|mathsf|mathtt|mathfrak|text|textrm|textit|textbf|mbox|operatorname|frac|dfrac|tfrac|sqrt|begin|end|overset|underset|stackrel|binom|underbrace|overbrace|hspace|phantom)$/;
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const offset = (ch, upper, lower, digit, holes) => {
@@ -122,8 +121,7 @@
       return out;
     }
     function envFrom(inner, name) { // parse a token list as an environment body
-      const save = toks.splice(pos, 0, ...inner, { t: 'cmd', v: 'end' }, { t: 'ch', v: '{' }, { t: 'ch', v: 'x' }, { t: 'ch', v: '}' });
-      void save;
+      toks.splice(pos, 0, ...inner, { t: 'cmd', v: 'end' }, { t: 'ch', v: '{' }, { t: 'ch', v: 'x' }, { t: 'ch', v: '}' });
       return env(name);
     }
     function withFont(f, fn) { const old = font; font = f; try { return fn(); } finally { font = old; } }
@@ -178,7 +176,7 @@
         return /^[A-Za-z]+$/.test(s) ? `<mi${v === 'mathrm' && s.length === 1 ? ' mathvariant="normal"' : ''}>${esc(s)}</mi>` : `<mtext>${esc(s)}</mtext>`;
       }
       if (/^(text|textrm|textit|mbox|hbox|textnormal|textsf|texttt)$/.test(v)) return `<mtext>${esc(rawGroup().replace(/\s+/g, ' '))}</mtext>`;
-      if (v === 'operatorname') return `<mi mathvariant="normal">${esc(rawGroup())}</mi>`;
+      if (v === 'operatorname' || v === 'mathop') return `<mi mathvariant="normal">${esc(rawGroup())}</mi>`;
       if (/^(hspace|vspace|label|tag|phantom|hphantom|vphantom)$/.test(v)) { rawGroup(); return ''; }
       if (/^(displaystyle|textstyle|scriptstyle|limits|nolimits|nonumber|notag|mathstrut|strut|middle|hfill|hfil|hss|allowbreak|nobreak|relax)$/.test(v)) return '';
       if (/^(big|Big|bigg|Bigg)[lrm]?$/.test(v)) { const d = delim(); return d ? mo(d, ' stretchy="false"') : ''; }
@@ -206,7 +204,6 @@
         const a = { overleftarrow: '←', overleftrightarrow: '↔', mathring: '˚', widecheck: 'ˇ', utilde: '~', underrightarrow: '→', underleftarrow: '←' }[v];
         return /^under|utilde/.test(v) ? `<munder accentunder="true">${arg()}${mo(a, ' stretchy="true"')}</munder>` : `<mover accent="true">${arg()}${mo(a, ' stretchy="true"')}</mover>`;
       }
-      if (v === 'mathop' || v === 'operatorname' ) return `<mi mathvariant="normal">${esc(rawGroup())}</mi>`;
       if (v === 'substack' || v === 'atop') { if (v === 'substack') { const inner = rawGroupTokens(); return envFrom(inner, 'substack'); } return ''; }
       if (/^(smash|llap|rlap|clap|mathllap|mathrlap|mathclap|ensuremath|mathord|mathbin|mathrel|mathpunct|mathinner|mathopen|mathclose|hbox|vbox|text)$/.test(v)) return arg();
       if (/^(genfrac)$/.test(v)) { rawGroup(); rawGroup(); rawGroup(); rawGroup(); const a = arg(); const b = arg(); return `<mfrac>${a}${b}</mfrac>`; }
@@ -224,7 +221,6 @@
         if (/^(alignedat|alignat\*?|array|subarray|tabular|darray)$/.test(name) && rows.length === 1 && rows[0].length === 1 && !rows[0][0].length && isCh(tk, '{')) { rawGroup(); continue; }
         if (isCh(tk, '&')) { pos++; rows[rows.length - 1].push([]); continue; }
         if (isCmd(tk, '\\') || isCmd(tk, 'cr')) { pos++; if (isCh(peek(), '[')) { while (peek() && !isCh(peek(), ']')) pos++; pos++; } rows.push([[]]); continue; }
-        if (/^(array|tabular)$/.test(name) && rows.length === 1 && rows[0].length === 1 && !rows[0][0].length && isCh(tk, '{')) { rawGroup(); continue; }
         if (isCmd(tk, 'hline')) { pos++; continue; }
         const cell = rows[rows.length - 1];
         cell[cell.length - 1].push(...script());
