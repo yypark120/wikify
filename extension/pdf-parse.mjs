@@ -1245,7 +1245,7 @@ function joinSpacingAccents(items) {
   });
 }
 
-export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', onProgress, makeCanvas, standardFontDataUrl, ocr } = {}) {
+export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', onProgress, makeCanvas, standardFontDataUrl, ocr, ocrParallel = 1 } = {}) {
   const pdf = await pdfjs.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, standardFontDataUrl }).promise;
   const meta = await pdf.getMetadata().catch(() => ({}));
   const info = (meta && meta.info) || {};
@@ -1397,9 +1397,12 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   if (totalChars < 40) {
     if (!ocr || !makeCanvas) throw new Error('This PDF has no text layer (it may be a scan).');
     usedOcr = true;
-    for (let p = 1; p <= numPages; p++) {
+    const scanned = [];
+    pages.forEach((pg, i) => { if (pg.lines.reduce((s, l) => s + l.text.length, 0) < 40) scanned.push(i + 1); });
+    let next = 0;
+    let failure = null;
+    const readPage = async (p) => {
       const pg = pages[p - 1];
-      if (pg.lines.reduce((s, l) => s + l.text.length, 0) >= 40) continue;
       const page = await pdf.getPage(p);
       const scale = 2;
       const vp = page.getViewport({ scale });
@@ -1409,6 +1412,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport: vp, annotationMode: 0 }).promise;
       page.cleanup();
+      if (failure) return;
       const ocrLines = (await ocr(canvas, p, numPages)) || [];
       const pw = vp.width / scale, ph = vp.height / scale;
       const lines = ocrLines.map((it) => {
@@ -1434,7 +1438,16 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
       pg.figs = figs;
       pg.sidebars = [...sbMap.values()];
       pg.lines = lines.filter((l) => !l.inFig && !l.sidebar);
-    }
+      canvas.width = canvas.height = 0; // free the page bitmap now, not at the next garbage collection
+    };
+    // up to ocrParallel pages are in progress at once; each writes to its own slot, so order is kept
+    const lane = async () => {
+      while (!failure && next < scanned.length) {
+        try { await readPage(scanned[next++]); } catch (error) { failure = failure || { error }; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(ocrParallel, scanned.length)) }, lane));
+    if (failure) throw failure.error;
     all = pages.flatMap((pg) => pg.lines);
     if (!all.length) throw new Error('Could not recognize text from this scanned PDF.');
   }

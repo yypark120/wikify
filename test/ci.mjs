@@ -350,6 +350,38 @@ function runWeb(html, url) {
   tdom.window.close();
 }
 
+// 5b. PDF: scanned pages read in parallel stay in page order, and a failed page stops the run
+{
+  const names = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf'];
+  const bytes = buildPdf(names.map(() => ({ stream: '' })));
+  const run = async (ocrParallel, failAt = 0) => {
+    const seen = { active: 0, peak: 0, pages: [], canvases: [] };
+    const ocr = async (canvas, p) => {
+      seen.peak = Math.max(seen.peak, ++seen.active);
+      seen.pages.push(p);
+      seen.canvases.push(canvas);
+      await new Promise((r) => setTimeout(r, p === failAt ? 1 : 20 * (8 - p))); // later pages finish first
+      seen.active--;
+      if (p === failAt) throw new Error('worker died');
+      return [{ text: `Page ${names[p - 1]} carries enough recognised words to count as prose.`, x0: 100, y0: 300, x1: 1000, y1: 324 }];
+    };
+    const input = await pdfToInput(pdfjs, bytes.slice(), { fileName: 'order.pdf', makeCanvas: (w, h) => createCanvas(w, h), ocr, ocrParallel }).catch((error) => ({ error }));
+    return { input, seen };
+  };
+  const serial = await run(1);
+  const parallel = await run(3);
+  assert.equal(serial.seen.peak, 1);
+  assert.equal(parallel.seen.peak, 3, 'ocrParallel caps how many pages are read at once');
+  assert.equal(parallel.input.html, serial.input.html, 'Parallel OCR must give the same article');
+  assert(names.every((n, i) => i === 0 || serial.input.html.indexOf(names[i - 1]) < serial.input.html.indexOf(n)), 'Pages out of order');
+  // @napi-rs/canvas falls back to 350x150 where a browser canvas goes to 0x0
+  assert(parallel.seen.canvases.every((c) => c.width <= 350 && c.height <= 150), 'Page bitmaps should be released');
+  const failed = await run(3, 2);
+  assert.equal(failed.input.error && failed.input.error.message, 'worker died');
+  assert.equal(failed.seen.active, 0, 'Pages already in progress finish before the error is reported');
+  assert(!failed.seen.pages.includes(names.length), 'No new pages after a failure');
+}
+
 // 6. The vendored browser OCR bundle exports only a default object: the viewer must not
 // destructure a named createWorker from it (that broke OCR in Chrome once).
 {
