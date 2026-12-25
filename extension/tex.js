@@ -38,7 +38,6 @@
   const LIMITS = /^(min|max|sup|inf|lim|liminf|limsup|argmax|argmin|Pr|det|gcd)$/;
   const ACCENT = { hat: '^', widehat: '^', bar: '¯', overline: '¯', tilde: '~', widetilde: '~', vec: '→', dot: '˙', ddot: '¨', check: 'ˇ', breve: '˘', acute: '´', grave: '`', overrightarrow: '→' };
   const SPACE = { ',': '0.167em', ':': '0.222em', '>': '0.222em', ';': '0.278em', ' ': '0.25em', quad: '1em', qquad: '2em', enspace: '0.5em', thinspace: '0.167em', '!': '0' };
-  const IGNORE_UNUSED = /^(displaystyle|textstyle|scriptstyle|limits|nolimits|big|Big|bigg|Bigg|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr|left|right|middle|nonumber|notag|label|tag|mathstrut|strut|rm|bf|it|cal|bm|boldsymbol|pmb|mathbf|mathrm|mathit|mathbb|mathcal|mathsf|mathtt|mathfrak|text|textrm|textit|textbf|mbox|operatorname|frac|dfrac|tfrac|sqrt|begin|end|overset|underset|stackrel|binom|underbrace|overbrace|hspace|phantom)$/;
 
   const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const offset = (ch, upper, lower, digit, holes) => {
@@ -61,17 +60,20 @@
 
   function tokenize(src) {
     const out = [];
+    let sp = false; // whitespace before the next token: only \text{..} cares
     for (let i = 0; i < src.length;) {
+      const n = out.length;
       const c = src[i];
       if (c === '\\') {
         const m = /^\\([A-Za-z]+)\*?|^\\(.)/.exec(src.slice(i));
         if (!m) { i++; continue; }
         out.push({ t: 'cmd', v: m[1] || m[2] });
         i += m[0].length;
-      } else if (/\s/.test(c)) { i++; } else if (/\d/.test(c)) {
+      } else if (/\s/.test(c)) { sp = true; i++; } else if (/\d/.test(c)) {
         const m = /^\d+(\.\d+)?/.exec(src.slice(i));
         out.push({ t: 'num', v: m[0] }); i += m[0].length;
       } else if (c === '%') { while (i < src.length && src[i] !== '\n') i++; } else { out.push({ t: 'ch', v: c }); i++; }
+      if (out.length > n) { out[n].sp = sp; sp = false; }
     }
     return out;
   }
@@ -92,12 +94,14 @@
     const row = (xs) => (xs.length === 1 ? xs[0] : `<mrow>${xs.join('')}</mrow>`);
 
     // read a brace group's raw text (for \text, \operatorname, \begin{..})
-    function rawGroup() {
+    function rawGroup(spaces) {
       const tk = toks[pos];
       if (!isCh(tk, '{')) { pos++; return tk ? tk.v : ''; }
       let depth = 0, s = '';
       for (pos++; pos < toks.length; pos++) {
         const k = toks[pos];
+        // TeX swallows the space after a command word
+        if (spaces && k.sp && !(toks[pos - 1].t === 'cmd' && /^[A-Za-z]/.test(toks[pos - 1].v))) s += ' ';
         if (isCh(k, '{')) depth++;
         if (isCh(k, '}')) { if (!depth) { pos++; return s; } depth--; }
         s += k.t === 'cmd' ? (SYM[k.v] || GREEK[k.v] || (k.v === ' ' || k.v === ',' ? ' ' : '')) : k.v;
@@ -107,7 +111,9 @@
     function arg() { // one argument: group or single token
       const tk = peek();
       if (!tk) { if (lenient) return '<mrow></mrow>'; fail(); }
-      if (isCh(tk, '{')) { pos++; const xs = list('}'); pos++; return row(xs); }
+      if (isCh(tk, '{')) { pos++; return group(); }
+      // an unbraced argument is one digit: \frac12 is a half, x^10 is x¹ then 0
+      if (tk.t === 'num' && tk.v.length > 1) toks.splice(pos, 1, { t: 'num', v: tk.v[0] }, { t: 'num', v: tk.v.slice(1) });
       return atom();
     }
     function rawGroupTokens() { // tokens of a brace group, consumed
@@ -122,10 +128,11 @@
       return out;
     }
     function envFrom(inner, name) { // parse a token list as an environment body
-      const save = toks.splice(pos, 0, ...inner, { t: 'cmd', v: 'end' }, { t: 'ch', v: '{' }, { t: 'ch', v: 'x' }, { t: 'ch', v: '}' });
-      void save;
+      toks.splice(pos, 0, ...inner, { t: 'cmd', v: 'end' }, { t: 'ch', v: '{' }, { t: 'ch', v: 'x' }, { t: 'ch', v: '}' });
       return env(name);
     }
+    // a {..} group after its brace; font switches made inside end with it
+    function group() { const old = font; const xs = list('}'); pos++; font = old; return row(xs); }
     function withFont(f, fn) { const old = font; font = f; try { return fn(); } finally { font = old; } }
     function delim() {
       const tk = toks[pos++];
@@ -140,7 +147,7 @@
       if (tk.t === 'num') return font ? mi(tk.v) : `<mn>${tk.v}</mn>`;
       if (tk.t === 'ch') {
         const c = tk.v;
-        if (c === '{') { const xs = list('}'); pos++; return row(xs); }
+        if (c === '{') return group();
         if (/\p{L}/u.test(c)) return mi(c);
         if (c === "'") return mo('′');
         if (c === '-') return mo('−');
@@ -166,9 +173,13 @@
       if (v === 'overbrace' || v === 'underbrace') { const x = arg(); return v === 'overbrace' ? `<mover>${x}${mo('⏞')}</mover>` : `<munder>${x}${mo('⏟')}</munder>`; }
       if (v === 'overset' || v === 'stackrel') { const top = arg(); const base = arg(); return `<mover>${base}${top}</mover>`; }
       if (v === 'underset') { const bot = arg(); const base = arg(); return `<munder>${base}${bot}</munder>`; }
-      if (/^(mathbf|bf|textbf|boldsymbol|bm|pmb)$/.test(v)) return withFont(v === 'boldsymbol' || v === 'bm' ? 'bfit' : 'bf', () => (v === 'bf' ? '' : arg()));
+      if (/^(mathbf|bf|textbf|boldsymbol|bm|pmb)$/.test(v)) {
+        if (v === 'bf') { font = 'bf'; return ''; } // old-style switch: {\bf x}
+        return withFont(v === 'boldsymbol' || v === 'bm' ? 'bfit' : 'bf', arg);
+      }
       if (/^(mathbb|Bbb)$/.test(v)) return withFont('bb', arg);
-      if (/^(mathcal|mathscr|cal)$/.test(v)) return withFont('cal', () => (v === 'cal' ? '' : arg()));
+      if (v === 'cal') { font = 'cal'; return ''; }
+      if (/^(mathcal|mathscr)$/.test(v)) return withFont('cal', arg);
       if (v === 'mathfrak') return withFont('frak', arg);
       if (v === 'mathsf') return withFont('sf', arg);
       if (v === 'mathtt') return withFont('tt', arg);
@@ -177,14 +188,16 @@
         const s = rawGroup();
         return /^[A-Za-z]+$/.test(s) ? `<mi${v === 'mathrm' && s.length === 1 ? ' mathvariant="normal"' : ''}>${esc(s)}</mi>` : `<mtext>${esc(s)}</mtext>`;
       }
-      if (/^(text|textrm|textit|mbox|hbox|textnormal|textsf|texttt)$/.test(v)) return `<mtext>${esc(rawGroup().replace(/\s+/g, ' '))}</mtext>`;
-      if (v === 'operatorname') return `<mi mathvariant="normal">${esc(rawGroup())}</mi>`;
+      if (/^(text|textrm|textit|mbox|hbox|textnormal|textsf|texttt)$/.test(v)) return `<mtext>${esc(rawGroup(true).replace(/\s+/g, ' '))}</mtext>`;
+      if (v === 'operatorname' || v === 'mathop') return `<mi mathvariant="normal">${esc(rawGroup())}</mi>`;
       if (/^(hspace|vspace|label|tag|phantom|hphantom|vphantom)$/.test(v)) { rawGroup(); return ''; }
       if (/^(displaystyle|textstyle|scriptstyle|limits|nolimits|nonumber|notag|mathstrut|strut|middle|hfill|hfil|hss|allowbreak|nobreak|relax)$/.test(v)) return '';
       if (/^(big|Big|bigg|Bigg)[lrm]?$/.test(v)) { const d = delim(); return d ? mo(d, ' stretchy="false"') : ''; }
       if (v === 'left') {
         const open = delim();
+        const old = font;
         const xs = list('right');
+        font = old;
         pos++; // \right
         const close = delim();
         return `<mrow>${open ? mo(open, ' fence="true"') : ''}${xs.join('')}${close ? mo(close, ' fence="true"') : ''}</mrow>`;
@@ -206,7 +219,6 @@
         const a = { overleftarrow: '←', overleftrightarrow: '↔', mathring: '˚', widecheck: 'ˇ', utilde: '~', underrightarrow: '→', underleftarrow: '←' }[v];
         return /^under|utilde/.test(v) ? `<munder accentunder="true">${arg()}${mo(a, ' stretchy="true"')}</munder>` : `<mover accent="true">${arg()}${mo(a, ' stretchy="true"')}</mover>`;
       }
-      if (v === 'mathop' || v === 'operatorname' ) return `<mi mathvariant="normal">${esc(rawGroup())}</mi>`;
       if (v === 'substack' || v === 'atop') { if (v === 'substack') { const inner = rawGroupTokens(); return envFrom(inner, 'substack'); } return ''; }
       if (/^(smash|llap|rlap|clap|mathllap|mathrlap|mathclap|ensuremath|mathord|mathbin|mathrel|mathpunct|mathinner|mathopen|mathclose|hbox|vbox|text)$/.test(v)) return arg();
       if (/^(genfrac)$/.test(v)) { rawGroup(); rawGroup(); rawGroup(); rawGroup(); const a = arg(); const b = arg(); return `<mfrac>${a}${b}</mfrac>`; }
@@ -217,18 +229,19 @@
 
     function env(name) {
       const rows = [[[]]];
+      const old = font; // each cell is its own group
       for (;;) {
         const tk = peek();
         if (!tk) { if (lenient) break; fail(); }
         if (isCmd(tk, 'end')) { pos++; rawGroup(); break; }
         if (/^(alignedat|alignat\*?|array|subarray|tabular|darray)$/.test(name) && rows.length === 1 && rows[0].length === 1 && !rows[0][0].length && isCh(tk, '{')) { rawGroup(); continue; }
-        if (isCh(tk, '&')) { pos++; rows[rows.length - 1].push([]); continue; }
-        if (isCmd(tk, '\\') || isCmd(tk, 'cr')) { pos++; if (isCh(peek(), '[')) { while (peek() && !isCh(peek(), ']')) pos++; pos++; } rows.push([[]]); continue; }
-        if (/^(array|tabular)$/.test(name) && rows.length === 1 && rows[0].length === 1 && !rows[0][0].length && isCh(tk, '{')) { rawGroup(); continue; }
+        if (isCh(tk, '&')) { pos++; font = old; rows[rows.length - 1].push([]); continue; }
+        if (isCmd(tk, '\\') || isCmd(tk, 'cr')) { pos++; font = old; if (isCh(peek(), '[')) { while (peek() && !isCh(peek(), ']')) pos++; pos++; } rows.push([[]]); continue; }
         if (isCmd(tk, 'hline')) { pos++; continue; }
         const cell = rows[rows.length - 1];
         cell[cell.length - 1].push(...script());
       }
+      font = old;
       while (rows.length && rows[rows.length - 1].every((c) => !c.length)) rows.pop();
       const align = /align|aligned|split|eqnarray/.test(name);
       const table = `<mtable${align ? ' columnalign="right left"' : name === 'cases' ? ' columnalign="left left"' : ''}>` +

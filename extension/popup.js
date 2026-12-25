@@ -91,7 +91,6 @@ async function openTab(url) {
       $('pv2').onclick = () => openTab(viewerUrl());
     }
   };
-  // A newer version on GitHub.
   chrome.runtime.sendMessage({ type: 'check-updates' }).then((u) => {
     if (!u || u.status !== 'available') return;
     $('upd').hidden = false;

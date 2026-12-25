@@ -63,7 +63,9 @@ const scanPdf = path.join(work, 'scan.pdf');
   fs.writeFileSync(scanPdf, buildPdf([{ image: { w: 1275, h: 1650, buf: c.toBuffer('image/jpeg', 92) }, stream: 'q\n612 0 0 792 0 0 cm\n/Im0 Do\nQ\n' }]));
 }
 
-const srv = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><title>Test page</title><article><h1>Hello</h1><p>${'Some text. '.repeat(80)}</p></article>`); });
+const srv = http.createServer((q, r) => {
+  if (q.url === '/cut.pdf') { r.writeHead(200, { 'content-type': 'application/pdf', 'content-length': 5000 }); r.write('%PDF-1.4'); setTimeout(() => r.destroy(), 100); return; }
+  r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><title>Test page</title><article><h1>Hello</h1><p>${'Some text. '.repeat(80)}</p></article>`); });
 await new Promise((r) => srv.listen(0, r));
 const port = srv.address().port;
 const dbgPort = 9300 + Math.floor(Math.random() * 400);
@@ -87,7 +89,7 @@ setTimeout(() => { console.log('✗ timed out'); failed = true; finish(); }, 240
 
 let ver;
 for (let i = 0; i < 100 && !ver; i++) { try { ver = await (await fetch(`http://127.0.0.1:${dbgPort}/json/version`)).json(); } catch { await sleep(200); } }
-if (!ver) { console.log('✗ browser did not start:', chrome, '\n' + chromeErr); failed = true; finish(); }
+if (!ver) { console.log('✗ browser did not start:', chrome, '\n' + chromeErr); failed = true; await finish(); }
 const ws = new WebSocket(ver.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
 let id = 0;
@@ -109,7 +111,7 @@ for (let i = 0; i < 40 && !swS; i++) {
   }
   if (!swS) await sleep(250);
 }
-if (!swS) { console.log('✗ extension service worker not found'); failed = true; finish(); }
+if (!swS) { console.log('✗ extension service worker not found'); failed = true; await finish(); }
 
 const extId = await evalIn(swS, 'chrome.runtime.id');
 
@@ -170,7 +172,57 @@ async function uploadThroughPanel(pdf, expectTitle, label, via = 'panel', checkP
   throw new Error('viewer never rendered');
 }
 
+// the menu parked at the bottom stays on screen when About makes it taller
+async function bottomMenuCheck() {
+  await evalIn(swS, `chrome.storage.local.set({ menuPos: { side: 'right', v: 'bottom' } })`);
+  const { targetId } = (await call('Target.createTarget', { url: `http://localhost:${port}/menu` })).result;
+  await sleep(1200);
+  await evalIn(swS, `chrome.tabs.query({url:'http://localhost:${port}/menu'}).then((t) => chrome.scripting.executeScript({ target: { tabId: t[0].id }, files: ['launcher.js'] })).then(() => 'ok')`);
+  const pS = await attach(targetId);
+  await sleep(500);
+  const walk = (n, f) => (f(n) ? n : [...(n.children || []), ...(n.shadowRoots || [])].reduce((hit, c) => hit || walk(c, f), null));
+  const root = (await call('DOM.getDocument', { depth: -1, pierce: true }, pS)).result.root;
+  const has = (cls) => (n) => (n.attributes || []).join(' ').split(' ').includes(cls);
+  const on = async (cls, fn) => {
+    const { object } = (await call('DOM.resolveNode', { backendNodeId: walk(root, has(cls)).backendNodeId }, pS)).result;
+    return (await call('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: fn, returnByValue: true }, pS)).result.result.value;
+  };
+  await on('ab', 'function () { this.click(); }');
+  await sleep(500);
+  const over = await on('p', 'function () { return Math.round(this.getBoundingClientRect().bottom - innerHeight); }');
+  if (!(over <= 0)) throw new Error(`menu runs ${over}px off the bottom of the screen`);
+  await evalIn(swS, `chrome.storage.local.remove('menuPos')`);
+  console.log('✓ menu at a bottom spot stays on screen after About');
+}
+
+// viewer: the same file can be chosen twice, and bad addresses and cut-off downloads say something
+async function viewerChecks() {
+  const open = async (query) => {
+    const { targetId } = (await call('Target.createTarget', { url: `chrome-extension://${extId}/viewer.html${query}` })).result;
+    const s = await attach(targetId);
+    await sleep(1500);
+    return s;
+  };
+  const statusOf = (s) => evalIn(s, `document.getElementById('statusText').textContent`);
+  const cut = await open('?src=' + encodeURIComponent(`http://localhost:${port}/cut.pdf`));
+  if (!/Couldn.t download/.test(await statusOf(cut))) throw new Error('cut-off download shows: ' + await statusOf(cut));
+  const odd = await open('?src=' + encodeURIComponent(`http://localhost:${port}/100%.pdf`));
+  if (!(await statusOf(odd))) throw new Error('a URL with a stray % shows nothing');
+  const dash = await open('');
+  const { nodeId } = (await call('DOM.querySelector', { nodeId: (await call('DOM.getDocument', {}, dash)).result.root.nodeId, selector: '#file' }, dash)).result;
+  const tabs = async () => (await targets()).filter((t) => t.type === 'page').length;
+  for (let n = 1; n <= 2; n++) {
+    const before = await tabs();
+    await call('DOM.setFileInputFiles', { files: [textPdf], nodeId }, dash);
+    await sleep(1500);
+    if ((await tabs()) !== before + 1) throw new Error(`choosing the file, time ${n}, opened no tab`);
+  }
+  console.log('✓ viewer: same file opens twice; cut-off download and stray % are handled');
+}
+
 try {
+  await bottomMenuCheck();
+  await viewerChecks();
   await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF', 'panel', true);
   await uploadThroughPanel(scanPdf, 'Scanned Field Memo', 'scanned PDF (OCR in the extension)');
   await uploadThroughPanel(textPdf, 'End To End Report', 'text PDF from the toolbar popup', 'popup');
