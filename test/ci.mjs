@@ -18,13 +18,19 @@ const EXT = path.join(here, '..', 'extension');
 const SRC = ['readability.js', 'extract.js', 'tex.js', 'core.js', 'wiki-css.js'].map((f) => fs.readFileSync(path.join(EXT, f), 'utf8'));
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
-function runWeb(html, url) {
+function runWeb(html, url, { annotate = false, setup } = {}) {
   const dom = new JSDOM(html, { url, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   const w = dom.window;
   w.Element.prototype.scrollTo = function () {};
   w.matchMedia = () => ({ matches: false });
   SRC.forEach((s) => w.eval(s));
-  const input = w.WikifyExtract(w.document, url);
+  let doc = w.document;
+  if (annotate) { // the extension annotates a clone of the live page before extracting
+    w.eval(fs.readFileSync(path.join(EXT, 'annotate.js'), 'utf8'));
+    if (setup) setup(w);
+    doc = w.WikifyAnnotate(w.document);
+  }
+  const input = w.WikifyExtract(doc, url);
   assert(input, `WikifyExtract returned null for ${url}`);
   const root = w.WikifyCore.build(input, { doc: w.document, theme: 'light' });
   return { root, content: root.querySelector('.content'), window: w };
@@ -353,4 +359,163 @@ function parsePdf(bytes, fileName, extra) {
   }
 }
 
-console.log('✓ All CI checks passed (web, math, multi-lang, PDF tables, boxed and unboxed sidebars, scanned PDF OCR with figures and tables)');
+// 7. Web: what only shows up with annotate.js in the pipeline, and titled lists
+{
+  const para = 'Rainfall totals were close to the long-term average in most months, with a wetter spell recorded late in the autumn.';
+  const html = `<!doctype html><html><head><title>Rain Report</title></head><body><article><h1>Rain Report</h1>
+    <p>${para}</p>
+    <h4>Rainfall by month, 2026</h4>
+    <div><iframe src="https://datawrapper.dwcdn.net/AbC12/1/"></iframe></div>
+    <p>Source: Example Met Office</p>
+    <p>${para}</p>
+    <p>The identity <math style="visibility:hidden"><mi>q</mi></math> holds in every trial that the laboratories ran this year.</p>
+    <ul><li><strong>Major Findings</strong><p>${para}</p></li><li><strong>Other Things</strong><p>${para}</p></li></ul>
+  </article></body></html>`;
+  const { content, window } = runWeb(html, 'https://example.com/rain', {
+    annotate: true,
+    // jsdom doesn't style MathML, so report what a browser would for the hidden <math>
+    setup: (w) => {
+      const real = w.getComputedStyle.bind(w);
+      w.getComputedStyle = (el) => (el.tagName === 'math' ? { display: 'inline', visibility: 'hidden' } : real(el));
+    },
+  });
+  const text = squash(content.textContent);
+  assert(!text.includes('Rainfall by month') && !text.includes('Example Met Office'), 'Chart title and source should go after annotate too');
+  assert(content.querySelector('math'), 'A hidden <math> element should be kept');
+  const heads = [...content.querySelectorAll('h2')].map((h) => squash(h.textContent));
+  assert(heads.includes('Major Findings') && heads.includes('Other Things'), `Titled list items should become sections, got ${heads}`);
+  window.close();
+}
+
+// 8. TeX: spaces in \text, one-digit arguments, old-style font switches
+{
+  const dom = new JSDOM('', { runScripts: 'outside-only' });
+  dom.window.eval(fs.readFileSync(path.join(EXT, 'tex.js'), 'utf8'));
+  const conv = (t) => dom.window.WikifyTeX.convert(t, false).replace(/^<math[^>]*><mrow>|<\/mrow><\/math>$/g, '');
+  assert.equal(conv('\\text{if x is even }'), '<mtext>if\u00a0x\u00a0is\u00a0even\u00a0</mtext>');
+  assert.equal(conv('\\frac12 x'), '<mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi>');
+  assert.equal(conv('x^10'), '<msup><mi>x</mi><mn>1</mn></msup><mn>0</mn>');
+  assert.equal(conv('x^{10}'), '<msup><mi>x</mi><mn>10</mn></msup>');
+  assert.equal(conv('{\\cal L} L'), '<mi>ℒ</mi><mi>L</mi>');
+  assert.equal(conv('{\\bf x} x'), '<mi>𝐱</mi><mi>x</mi>');
+  dom.window.close();
+}
+
+// 9. PDF: margin-only text, a bad Author entity, a DOI inside a link, a failed page render, casing on scans
+{
+  const margins = await parsePdf(buildPdf([{ stream: pdfText(72, 770, 10, 'F1', 'Quarterly field station update number 12') + pdfText(72, 30, 10, 'F1', 'Appendix listing for the northern sites 14') }]), 'margins.pdf');
+  assert(margins.html.includes('field station update'), 'A PDF with only margin text should still convert');
+
+  let st = pdfText(72, 720, 20, 'F2', 'Link Report');
+  for (let i = 0; i < 6; i++) st += pdfText(72, 660 - i * 14, 10, 'F1', `Ordinary body text that describes the study in some detail, line ${i}.`);
+  st += pdfText(72, 520, 10, 'F1', 'See https://dl.acm.org/citation.cfm?doid=10.1145/3065386. Also 10.1000/xyz123 applies.');
+  const fakeAuthor = { ...pdfjs, getDocument: (o) => {
+    const task = pdfjs.getDocument(o);
+    return { promise: task.promise.then((doc) => { doc.getMetadata = async () => ({ info: { Author: 'Jane &#xFFFFFF; Doe' } }); return doc; }) };
+  } };
+  const linked = await pdfToInput(fakeAuthor, buildPdf([{ stream: st }]), { fileName: 'link.pdf', standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/' });
+  assert(linked.html.includes('<a href="https://dl.acm.org/citation.cfm?doid=10.1145/3065386">https://dl.acm.org/citation.cfm?doid=10.1145/3065386</a>'), 'A DOI inside a URL must not be linked again');
+  assert(linked.html.includes('<a href="https://doi.org/10.1000/xyz123">'), 'A bare DOI should still be linked');
+
+  let t = pdfText(72, 720, 20, 'F2', 'Latency Report') + pdfText(72, 690, 10, 'F1', 'Table 1: Model accuracy and latency across benchmarks.');
+  t += '0.5 w 72 672 m 480 672 l S 72 654 m 480 654 l S 72 602 m 480 602 l S\n';
+  [['Model', 'Accuracy', 'Latency'], ['Baseline', '82.4%', '14.2 ms'], ['Compact', '89.1%', '9.8 ms'], ['Large', '93.7%', '21.5 ms']]
+    .forEach((r, i) => r.forEach((c, j) => { t += pdfText(76 + j * 140, i ? 638 - (i - 1) * 16 : 658, 10, i ? 'F1' : 'F2', c); }));
+  const bytes = buildPdf([{ stream: t }]);
+  assert((await parsePdf(bytes.slice(), 't.pdf')).html.includes('<table>'), 'control: the table rebuilds');
+  const broken = await parsePdf(bytes, 't.pdf', { makeCanvas: () => { throw new Error('no canvas'); } });
+  // without a canvas at all the figure pass still runs, so this is the render step failing
+  assert(broken.html.includes('<table>') && broken.html.includes('93.7%') && !broken.html.includes('undefined'), 'A table should survive a failed page render');
+
+  const words = (text, y) => ({ text, x0: 140, x1: 1000, y0: y, y1: y + 24 });
+  const scan = await parsePdf(buildPdf([{ stream: '' }]), 'scan.pdf', { ocr: async () => [
+    { text: 'ZOOM VIDEO COMMUNICATIONS', x0: 140, x1: 900, y0: 100, y1: 150 },
+    ...Array.from({ length: 10 }, (_, i) => words('The filing says Zoom Video Communications grew in the year.', 240 + i * 34)),
+  ] });
+  assert.equal(scan.title, 'Zoom Video Communications');
+}
+
+// 10. Background worker: PDF names with a stray %, and update checks that fail
+{
+  const vm = await import('node:vm');
+  const noop = { addListener() {} };
+  let saved = { update: { status: 'available', running: '1.0.0', latest: '2.0.0', checkedAt: 0 } };
+  let online = false;
+  const upload = {};
+  const chrome = {
+    commands: { onCommand: noop }, action: { onClicked: noop }, tabs: { onUpdated: noop },
+    runtime: { onInstalled: noop, onStartup: noop, onMessage: noop, getManifest: () => ({ version: '1.0.0' }), getURL: (p) => p },
+    scripting: { executeScript: async () => [{ result: 'JVBERg==' }] },
+    storage: { local: { get: async () => saved, set: async (o) => { saved = o; } } },
+  };
+  const fetch = async (url) => {
+    if (url === 'manifest.json') return { json: async () => ({ version: '1.0.0' }) };
+    if (!online) throw new Error('offline');
+    return { ok: true, json: async () => ({ version: '2.0.0' }) };
+  };
+  const g = { chrome, fetch, atob, Blob, URL, console, setTimeout };
+  g.self = g;
+  vm.createContext(g);
+  vm.runInContext(fs.readFileSync(path.join(EXT, 'background.js'), 'utf8'), g);
+  g.storeUpload = async (id, rec) => { upload.name = rec.name; };
+  for (const [file, name] of [['100%.pdf', '100%.pdf'], ['a%20b.pdf', 'a b.pdf']]) {
+    await g.grabPdf({ id: 1, url: 'https://example.com/files/' + file });
+    assert.equal(upload.name, name);
+  }
+  assert.equal((await g.checkUpdates()).status, 'available', 'A failed check keeps the known update');
+  assert.equal(saved.update.checkedAt, 0, 'A failed check is not cached');
+  online = true;
+  assert((await g.checkUpdates()).checkedAt > 0);
+}
+
+// 11. Dashboard: capped counts are labelled, and the date line resets on clear
+{
+  const dom = new JSDOM(fs.readFileSync(path.join(EXT, 'viewer.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, ''), { runScripts: 'outside-only' });
+  const w = dom.window;
+  let changed;
+  let history = Array.from({ length: 60 }, (_, i) => ({ title: 't' + i, url: '', kind: 'page', words: 100, ts: 1700000000000 + i }));
+  w.chrome = { runtime: { getURL: (p) => p }, storage: { local: { get: async () => ({ history }) }, onChanged: { addListener: (f) => { changed = f; } } } };
+  const since = () => w.document.getElementById('since').textContent;
+  const initial = since();
+  w.eval(fs.readFileSync(path.join(EXT, 'home.js'), 'utf8'));
+  await new Promise((r) => setTimeout(r));
+  assert(since().startsWith('Counts cover your last 60 reads'), since());
+  changed({ history: { newValue: history.slice(0, 2) } }, 'local');
+  assert(since().startsWith('Reading since'), since());
+  changed({ history: { newValue: [] } }, 'local');
+  assert.equal(since(), initial);
+  w.close();
+}
+
+// 12. Toolbar menu: one panel however fast it is toggled, no listeners left behind, and Esc goes to it first
+{
+  const dom = new JSDOM('<!doctype html><body><p>x</p></body>', { url: 'https://example.com/', runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  const count = () => w.document.querySelectorAll('#__wikify_launcher__').length;
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  const resize = new Set();
+  const add = w.addEventListener.bind(w), remove = w.removeEventListener.bind(w);
+  w.addEventListener = (t, f, o) => { if (t === 'resize') resize.add(f); add(t, f, o); };
+  w.removeEventListener = (t, f, o) => { if (t === 'resize') resize.delete(f); remove(t, f, o); };
+  w.ResizeObserver = class { observe() {} disconnect() {} };
+  w.chrome = { runtime: { getManifest: () => ({ version: '1' }), sendMessage: async () => null }, storage: { local: { get: async (d) => d }, onChanged: { addListener() {} } } };
+  w.WikifyAnnotate = (d) => d;
+  w.WikifyExtract = () => ({ title: 'x' });
+  w.WikifyCore = { build: () => w.document.createElement('div'), remember() {} };
+  w.eval(fs.readFileSync(path.join(EXT, 'content.js'), 'utf8'));
+  await tick();
+  w.eval(fs.readFileSync(path.join(EXT, 'launcher.js'), 'utf8'));
+  w.__wikifyLauncher.toggle(); // second click before open() has finished
+  await tick();
+  assert.equal(count(), 1);
+  const esc = () => w.document.body.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  esc();
+  assert.equal(count(), 0, 'Esc closes the menu');
+  assert(w.document.getElementById('__wikify_host__'), 'and leaves the converted page open');
+  assert.equal(resize.size, 0, 'closing removes the resize listener');
+  esc();
+  assert(!w.document.getElementById('__wikify_host__'), 'a second Esc closes the page');
+  w.close();
+}
+
+console.log('✓ All CI checks passed (web, math, multi-lang, PDF tables, boxed and unboxed sidebars, scanned PDF OCR with figures and tables, extension scripts)');

@@ -40,7 +40,7 @@ for (const f of files) {
     try {
       input = await pdfToInput(pdfjs, new Uint8Array(fs.readFileSync(path.join(dir, f))), { fileName: f, makeCanvas: (w, h) => createCanvas(w, h), standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/', ocr });
     } finally { if (worker) await worker.terminate(); }
-  } catch (e) { console.log(`✗ ${f}: ${e.message}`); continue; }
+  } catch (e) { console.log(`✗ ${f}: ${e.message}`); process.exitCode = 1; continue; }
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   const w = dom.window;
   w.matchMedia = () => ({ matches: false });

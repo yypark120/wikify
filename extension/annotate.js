@@ -35,7 +35,7 @@ self.WikifyAnnotate = function WikifyAnnotate(doc) {
       if (budget-- <= 0) return;
       let cs;
       try { cs = win.getComputedStyle(x); } catch (_) { continue; }
-      if ((cs.display === 'none' || cs.visibility === 'hidden') && !(tag === 'MATH' || x.querySelector('math'))) {
+      if ((cs.display === 'none' || cs.visibility === 'hidden') && !(tag === 'math' || x.querySelector('math'))) {
         // Collapsed "read more" bodies are long; menus, modals and labels are short.
         if ((x.textContent || '').length < 400 || !x.querySelector('p')) { drop.push(y); continue; }
       }
@@ -66,7 +66,13 @@ self.WikifyAnnotate = function WikifyAnnotate(doc) {
   drop.forEach((n) => n.remove());
 
   // Dead weight: never part of an article, and keeps captured fixtures small.
+  // Chart embeds stay as empty stubs: extract.js needs them to find the title and source lines around a chart.
+  const CHART = /datawrapper|dwcdn\.net|flourish|infogram|public\.tableau|plotly|vega|highcharts/i;
   clone.querySelectorAll('script:not([type="application/ld+json"]),style,link[rel~="stylesheet"],template,iframe,svg')
-    .forEach((n) => n.remove());
+    .forEach((n) => {
+      const hint = n.tagName === 'IFRAME' ? `${n.getAttribute('src') || n.getAttribute('data-src')} ${n.getAttribute('class')}` : n.tagName === 'svg' ? n.getAttribute('class') : '';
+      if (CHART.test(hint || '')) n.replaceChildren();
+      else n.remove();
+    });
   return clone;
 };

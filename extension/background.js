@@ -46,7 +46,9 @@ async function grabPdf(tab) {
   });
   if (!r || !r.result) return null;
   const id = 'tab-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-  const name = decodeURIComponent(new URL(tab.url).pathname.split('/').pop() || 'document') .replace(/(\.pdf)?$/i, '.pdf');
+  let name = new URL(tab.url).pathname.split('/').pop() || 'document';
+  try { name = decodeURIComponent(name); } catch (_) { /* a stray % in the path: keep it as written */ }
+  name = name.replace(/(\.pdf)?$/i, '.pdf');
   await storeUpload(id, { blob: new Blob([fromB64(r.result)], { type: 'application/pdf' }), name, src: tab.url, at: Date.now() });
   return id;
 }
@@ -169,14 +171,16 @@ async function checkUpdates({ force = false } = {}) {
     if (cmpVersion(onDisk.version, running) !== 0) { chrome.runtime.reload(); return { status: 'reloading', latest: onDisk.version }; }
   } catch (_) { /* keep going */ }
   const { update } = await chrome.storage.local.get({ update: null });
-  // GitHub is asked at most twice a day.
+  // Once GitHub has answered, it is asked at most twice a day.
   if (!force && update && update.checkedAt && Date.now() - update.checkedAt < 12 * 36e5) return update;
   let latest = '';
   try {
     const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/extension/manifest.json`, { cache: 'no-store' });
     if (r.ok) latest = String((await r.json()).version || '');
   } catch (_) { /* offline */ }
-  const next = { checkedAt: Date.now(), running, latest, status: !latest ? 'unknown' : cmpVersion(latest, running) > 0 ? 'available' : 'current' };
+  // A failed check isn't saved, so it is retried next time and doesn't hide a known update.
+  if (!latest) return update && update.running === running ? update : { running, latest, status: 'unknown' };
+  const next = { checkedAt: Date.now(), running, latest, status: cmpVersion(latest, running) > 0 ? 'available' : 'current' };
   await chrome.storage.local.set({ update: next });
   return next;
 }

@@ -302,7 +302,7 @@ self.WikifyCore = (() => {
     // (broken <ul><li><b>Title</b></li><p>…</p>…) -> subsections (before heading normalization!)
     const titled = (li) => { const f = li.firstElementChild; return f && /^(STRONG|B)$/.test(f.tagName) && squash(f.textContent).length < 80 && squash(li.textContent).startsWith(squash(f.textContent)); };
     content.querySelectorAll('ul, ol').forEach((list) => {
-      if (!list.isConnected) return;
+      if (!content.contains(list)) return; // `content` itself is detached, so isConnected is no use
       const kids = [...list.children];
       const spilled = kids.some((c) => /^(P|DIV|H\d)$/.test(c.tagName));
       const sections = kids.filter((c) => c.tagName === 'LI' && titled(c) && c.querySelector('p')).length >= 2;

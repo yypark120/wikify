@@ -22,6 +22,7 @@
 
   $('shortcutsLink').onclick = () => chrome.runtime.sendMessage({ type: 'open-shortcuts' }).catch(() => {});
 
+  const sinceText = $('since').textContent;
   function render(history) {
     const words = history.reduce((s, h) => s + (h.words || 0), 0);
     const minutes = Math.round(words / 230);
@@ -29,7 +30,10 @@
     $('cWords').textContent = words >= 10000 ? Math.round(words / 1000) + 'k' : num(words);
     $('cHours').textContent = minutes >= 120 ? (minutes / 60).toFixed(1).replace(/\.0$/, '') : num(minutes);
     $('cHoursLab').textContent = minutes >= 120 ? 'hours of reading' : 'minutes of reading';
-    if (history.length) $('since').textContent = `Reading since ${new Date(Math.min(...history.map((h) => h.ts))).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}. Open a PDF below, or press ⌥⇧W on any web page.`;
+    // core.js keeps the last 60 reads, so once the list is full the counts are not all-time totals.
+    const first = history.length && new Date(Math.min(...history.map((h) => h.ts))).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+    const lead = history.length >= 60 ? `Counts cover your last 60 reads, back to ${first}` : `Reading since ${first}`;
+    $('since').textContent = history.length ? `${lead}. Open a PDF below, or press ⌥⇧W on any web page.` : sinceText;
 
     $('recentEmpty').hidden = history.length > 0;
     $('recentCount').textContent = history.length ? `Last ${Math.min(history.length, 8)}` : '';

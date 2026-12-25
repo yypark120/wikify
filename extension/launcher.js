@@ -120,7 +120,12 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
       el.style.transition = 'left .25s cubic-bezier(.2,.8,.2,1),top .25s cubic-bezier(.2,.8,.2,1)';
       pos = next; save(); place(el);
     });
-    addEventListener('resize', () => L && place(el));
+    const replace = () => { if (!dragging) place(el); };
+    // Text that appears later (About, errors, the update notice) makes the menu taller: keep it on screen.
+    const grown = new ResizeObserver(replace);
+    grown.observe(el);
+    addEventListener('resize', replace);
+    return () => { grown.disconnect(); removeEventListener('resize', replace); };
   }
 
   let L = null;
@@ -131,6 +136,7 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
     if (!L) return;
     document.removeEventListener('mousedown', L.out, true);
     document.removeEventListener('keydown', L.key, true);
+    L.unplace();
     L.host.remove();
     L = null;
   }
@@ -208,11 +214,18 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
     document.addEventListener('keydown', key, true);
     L = { host, sh, out, key };
     document.documentElement.appendChild(host);
-    placeable($('.p'), $('.hd'), sh);
+    L.unplace = placeable($('.p'), $('.hd'), sh);
     $('.go').focus({ preventScroll: true });
   }
 
-  window.__wikifyLauncher = { toggle: () => (L ? close() : open().catch((e) => console.warn('[wikify]', e))) };
+  let opening = false; // open() waits on storage before L is set
+  const toggle = () => {
+    if (L) return close();
+    if (opening) return;
+    opening = true;
+    open().catch((e) => console.warn('[wikify]', e)).finally(() => { opening = false; });
+  };
+  window.__wikifyLauncher = { toggle };
   chrome.storage.onChanged.addListener((c, area) => {
     if (area !== 'local' || !c.theme || !L) return;
     theme = c.theme.newValue || 'auto';

@@ -1368,11 +1368,6 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     if (!figs.length) page.cleanup(); // keep glyph data for the figure render
   }
   let all = pages.flatMap((pg) => pg.lines);
-  const vocab = new Set();
-  for (const l of all) for (const w of l.text.toLowerCase().match(/\p{L}{2,}/gu) || []) vocab.add(w);
-  const cases = caseMap(all);
-  const splitAfter = new Map();
-  pages.forEach((pg) => (pg.figs || []).forEach((f) => { if (f.tableHtml) joinSplitWords(f.tableHtml, vocab, splitAfter); }));
   let usedOcr = false;
   const totalChars = all.reduce((s, l) => s + l.text.length, 0);
   if (totalChars < 40) {
@@ -1420,15 +1415,23 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     if (!all.length) throw new Error('Could not recognize text from this scanned PDF.');
   }
 
+  // vocabulary and casing come from the final lines, so a scan's OCR text counts too
+  const vocab = new Set();
+  for (const l of all) for (const w of l.text.toLowerCase().match(/\p{L}{2,}/gu) || []) vocab.add(w);
+  const cases = caseMap(all);
+  const splitAfter = new Map();
+  pages.forEach((pg) => (pg.figs || []).forEach((f) => { if (f.tableHtml) joinSplitWords(f.tableHtml, vocab, splitAfter); }));
+
   // ---------- 2. running headers / footers / page numbers ----------
   const marginKey = (l) => l.text.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ');
   const inMargin = (l) => l.y > l.ph * 0.9 || l.y < l.ph * 0.08;
   const counts = new Map();
   for (const l of all) if (inMargin(l)) counts.set(marginKey(l), (counts.get(marginKey(l)) || 0) + 1);
   const repeat = Math.min(3, Math.max(2, Math.ceil(numPages * 0.3)));
-  all = all.filter((l) => !(inMargin(l) && ((counts.get(marginKey(l)) || 0) >= repeat ||
+  const kept = all.filter((l) => !(inMargin(l) && ((counts.get(marginKey(l)) || 0) >= repeat ||
     (l.text.length < 70 && /^(\S.{0,60}\s\d{1,4}|\d{1,4}\s.{1,60}\S)$/.test(l.text) && !/[.!?]$/.test(l.text)) ||
     /^(page\s*)?\d{1,4}(\s*(of|\/)\s*\d{1,4})?$/i.test(l.text) || /^[-–]\s*\d+\s*[-–]$/.test(l.text))));
+  if (kept.length) all = kept; // if every line looks like a header or footer, they are the document
 
   // ---------- 2b. figures -> captions -> anchor lines ----------
   // Every (figure, caption) pair on a page is scored by distance, with a
@@ -1610,7 +1613,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     front.forEach((l) => { l.drop = true; });
   }
   // Some producers leave XML character references in Info strings, sometimes mangled to '#_#x00FC;'.
-  const infoAuthor = squash(String(info.Author || '').replace(/(?:&|#_)#x([0-9a-f]{2,6});/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))));
+  const infoAuthor = squash(String(info.Author || '').replace(/(?:&|#_)#x([0-9a-f]{2,6});/gi, (m, h) => (parseInt(h, 16) <= 0x10FFFF ? String.fromCodePoint(parseInt(h, 16)) : m)));
   if (infoAuthor && infoAuthor.length > 3 && /\s/.test(infoAuthor) && !/^(user|admin|administrator|owner|author|unknown)$/i.test(infoAuthor) && !/\.(docx?|tex)$/i.test(infoAuthor)) byline = infoAuthor;
   if (byline.length > 200) byline = byline.slice(0, 197).replace(/,[^,]*$/, '') + ' et al.';
 
@@ -1855,7 +1858,9 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   // ---------- 6. blocks -> HTML ----------
   const linkify = (h) => h
     .replace(/(https?:\/\/[^\s<>"]+[^\s<>".,;:)\]'])/g, '<a href="$1">$1</a>')
-    .replace(/(^|[^/\w.])(?:doi:\s*)?(10\.\d{4,9}\/[^\s<>"]+[^\s<>".,;:)\]'])/gi, (m, pre, doi) => `${pre}<a href="https://doi.org/${doi}">${doi}</a>`);
+    .split(/(<a href=[^>]*>.*?<\/a>)/) // odd pieces are links already made: leave DOIs inside them alone
+    .map((s, i) => (i % 2 ? s : s.replace(/(^|[^/\w.])(?:doi:\s*)?(10\.\d{4,9}\/[^\s<>"]+[^\s<>".,;:)\]'])/gi, (m, pre, doi) => `${pre}<a href="https://doi.org/${doi}">${doi}</a>`)))
+    .join('');
   const joinLines = (ls) => {
     let out = '';
     let lastText = '';
@@ -1887,10 +1892,12 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
   const TABLE_CAP = /^\s*(<[^>]+>\s*)*(S\d+\s+)?(table|tab\.|exhibit)\b/i;
   // ALL-CAPS captions in sentence case, tags left alone
   const capCase = (h) => (!h || /\p{Ll}/u.test(h.replace(/^\s*<b>.*?<\/b>/, '').replace(/<[^>]+>/g, '')) ? h : h.replace(/>([^<]+)</g, (m, t) => '>' + unshout(t, cases) + '<').replace(/^([^<]+)/, (m, t) => unshout(t, cases)).replace(/>([^<]+)$/, (m, t) => '>' + unshout(t, cases)));
-  const figHtml = (f, cap0) => { const cap = capCase(cap0); return (f.tableHtml && (f.table || TABLE_CAP.test(cap || '')) ? `<table>${cap || f.tableNote ? `<caption>${cap}${f.tableNote ? `${cap ? '<br>' : ''}<small>${f.tableNote}</small>` : ''}</caption>` : ''}${joinSplitWords(f.tableHtml, vocab, splitAfter)}</table>` : `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`); };
+  const figHtml = (f, cap0) => { const cap = capCase(cap0); return (f.tableHtml && (!f.src || f.table || TABLE_CAP.test(cap || '')) ? `<table>${cap || f.tableNote ? `<caption>${cap}${f.tableNote ? `${cap ? '<br>' : ''}<small>${f.tableNote}</small>` : ''}</caption>` : ''}${joinSplitWords(f.tableHtml, vocab, splitAfter)}</table>` : `<figure><img src="${f.src}" alt=""${(f.x1 - f.x0) > f.pw * 0.5 ? ' data-wk-wide="1"' : ''}>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`); };
   const eqNo = (f) => (f.eqno ? `<span data-wk-eqno="">${esc(f.eqno)}</span>` : '');
   const eqHtml = (f) => (f.mathml ? `<p data-wk-eq="">${f.mathml}${eqNo(f)}</p>` : `<p data-wk-eq=""><img src="${f.src}" alt="" data-wk-math="${f.cssW}">${eqNo(f)}</p>`);
-  const flushFigs = () => { for (const f of pendingFigs) if (f.src || f.mathml) html += f.eq ? eqHtml(f) : figHtml(f, ''); pendingFigs = []; };
+  // a rebuilt table needs no image, so it survives a failed page render
+  const usable = (f) => f.src || f.mathml || f.tableHtml;
+  const flushFigs = () => { for (const f of pendingFigs) if (usable(f)) html += f.eq ? eqHtml(f) : figHtml(f, ''); pendingFigs = []; };
   // The same unnumbered heading text three or more times is a figure label or running header, not a section.
   const headText = (b) => squash(b.lines.map((l) => l.text).join(' ')).toLowerCase();
   const headCount = new Map();
@@ -1984,7 +1991,7 @@ export async function pdfToInput(pdfjs, data, { fileName = '', sourceHref = '', 
     const inner = linkify(joinLines(b.lines));
     if (b.type === 'cap') {
       const cap = CAPTION.label(inner);
-      pendingFigs = pendingFigs.filter((f) => f.src || f.mathml);
+      pendingFigs = pendingFigs.filter(usable);
       for (const e of pendingFigs.filter((f) => f.eq)) html += eqHtml(e);
       pendingFigs = pendingFigs.filter((f) => !f.eq);
       if (pendingFigs.length) {

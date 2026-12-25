@@ -92,3 +92,4 @@ for (const id of list) {
   if (r.sus.length) { console.log('suspect:'); r.sus.slice(0, 20).forEach((s) => console.log('   ? ' + s)); }
 }
 console.log(`\n${list.length - fails}/${list.length} converted`);
+if (fails) process.exitCode = 1;
