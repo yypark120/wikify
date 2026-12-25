@@ -9,6 +9,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { createWorker } from 'tesseract.js';
 import { pdfToInput } from '../extension/pdf-parse.mjs';
+import { createOcrPool, within } from '../extension/ocr-pool.mjs';
 import { buildPdf, pdfText } from './lib/build-pdf.mjs';
 
 const require = createRequire(import.meta.url);
@@ -345,6 +346,95 @@ function parsePdf(bytes, fileName, extra) {
   assert.equal(stbl.querySelectorAll('tbody tr').length, 3, 'Scanned table should have 3 data rows');
   assert.equal(squash(stbl.querySelector('tbody tr td:nth-child(3)').textContent), '3,410');
   tdom.window.close();
+}
+
+// 5b. PDF: scanned pages read in parallel stay in page order, and a failed page stops the run
+{
+  const names = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf'];
+  const bytes = buildPdf(names.map(() => ({ stream: '' })));
+  const run = async (ocrParallel, failAt = 0) => {
+    const seen = { active: 0, peak: 0, pages: [], canvases: [] };
+    const ocr = async (canvas, p) => {
+      seen.peak = Math.max(seen.peak, ++seen.active);
+      seen.pages.push(p);
+      seen.canvases.push(canvas);
+      await new Promise((r) => setTimeout(r, p === failAt ? 1 : 20 * (8 - p))); // later pages finish first
+      seen.active--;
+      if (p === failAt) throw new Error('worker died');
+      return [{ text: `Page ${names[p - 1]} carries enough recognised words to count as prose.`, x0: 100, y0: 300, x1: 1000, y1: 324 }];
+    };
+    const input = await pdfToInput(pdfjs, bytes.slice(), { fileName: 'order.pdf', makeCanvas: (w, h) => createCanvas(w, h), ocr, ocrParallel }).catch((error) => ({ error }));
+    return { input, seen };
+  };
+  const serial = await run(1);
+  const parallel = await run(3);
+  assert.equal(serial.seen.peak, 1);
+  assert.equal(parallel.seen.peak, 3, 'ocrParallel caps how many pages are read at once');
+  assert.equal(parallel.input.html, serial.input.html, 'Parallel OCR must give the same article');
+  assert(names.every((n, i) => i === 0 || serial.input.html.indexOf(names[i - 1]) < serial.input.html.indexOf(n)), 'Pages out of order');
+  // @napi-rs/canvas falls back to 350x150 where a browser canvas goes to 0x0
+  assert(parallel.seen.canvases.every((c) => c.width <= 350 && c.height <= 150), 'Page bitmaps should be released');
+  const failed = await run(3, 2);
+  assert.equal(failed.input.error && failed.input.error.message, 'worker died');
+  assert.equal(failed.seen.active, 0, 'Pages already in progress finish before the error is reported');
+  assert(!failed.seen.pages.includes(names.length), 'No new pages after a failure');
+}
+
+// 5c. The OCR worker pool: a worker that errors or stops answering is terminated, its page is read
+// again and the run goes on with one worker
+{
+  const make = (modes) => {
+    const made = [];
+    const create = async () => {
+      const mode = modes[made.length] || 'ok';
+      const w = { mode, pages: [], dead: false, terminate: async () => { w.dead = true; },
+        recognize: (page) => {
+          w.pages.push(page);
+          if (mode === 'hang') return new Promise(() => {});
+          if (mode === 'error') return Promise.reject(new Error('boom'));
+          return new Promise((r) => setTimeout(() => r(page), 5));
+        } };
+      made.push(w);
+      return w;
+    };
+    return { made, create };
+  };
+  const pages = [1, 2, 3, 4, 5, 6, 7, 8];
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const modes of [['ok', 'hang'], ['ok', 'error'], ['hang'], ['hang', 'hang', 'hang']]) {
+      const { made, create } = make(modes);
+      const pool = createOcrPool(await create(), create, { size: 3, timeout: 100 });
+      assert.deepEqual(await Promise.all(pages.map((p) => pool.recognize(p))), pages, `pool lost a page with ${modes}`);
+      assert(made.filter((w) => !w.dead).length === 1, `expected one worker left with ${modes}`);
+      assert(made.filter((w) => w.mode !== 'ok').every((w) => w.dead), 'failed workers are terminated');
+      await pool.close();
+      assert(made.every((w) => w.dead), 'close() terminates every worker');
+    }
+    // every worker is dead: the run ends with an error instead of hanging
+    const { made, create } = make(Array(99).fill('hang'));
+    const pool = createOcrPool(await create(), create, { size: 2, timeout: 50 });
+    const results = await Promise.allSettled(pages.map((p) => pool.recognize(p)));
+    assert(results.every((r) => r.status === 'rejected'));
+    assert(made.length <= 4, 'one page failing twice ends the run for all of them');
+    await pool.close();
+    assert(made.every((w) => w.dead));
+    // extra workers that can't start: only one is tried, since its thread can't be stopped
+    let tries = 0;
+    const lone = make([]);
+    const solo = createOcrPool(await lone.create(), async () => { tries++; throw new Error('no memory'); }, { size: 4 });
+    assert.deepEqual(await Promise.all(pages.map((p) => solo.recognize(p))), pages);
+    assert.equal(tries, 1);
+    await solo.close();
+    // a worker that only turns up after the timeout is terminated too
+    let terminated = false;
+    await assert.rejects(within(new Promise((r) => setTimeout(() => r({ terminate: async () => { terminated = true; } }), 30)), 5));
+    await new Promise((r) => setTimeout(r, 50));
+    assert(terminated);
+  } finally {
+    console.warn = warn;
+  }
 }
 
 // 6. The vendored browser OCR bundle exports only a default object: the viewer must not
