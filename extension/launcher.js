@@ -1,5 +1,4 @@
-// Toolbar menu as an on-page glass panel, the same component as Formerly's
-// launcher: translucent with backdrop blur, theme follows the page on Auto.
+// Toolbar menu as an on-page panel; theme follows the page on Auto.
 // It opens under the toolbar icon or in whichever of six spots it was dragged to.
 // Injected by background.js on each click; a second click (or Esc, or a click outside) closes it.
 (() => {
@@ -21,9 +20,6 @@
 .ib{border:0;background:none;color:var(--ink3);font:400 18px/1 var(--sans);cursor:pointer;padding:4px 7px;border-radius:2px}.ib:hover{background:var(--bg3);color:var(--ink)}
 .lb{padding:12px 14px 10px;overflow:auto}
 .ver{font:11px var(--sans);color:var(--ink3)}
-.seg{display:flex;border:1px solid var(--edge);border-radius:2px;overflow:hidden}
-.seg button{border:0;background:var(--bg2);padding:3px 8px;font:700 12px/1.4 var(--sans);color:var(--ink);cursor:pointer}.seg button+button{border-left:1px solid var(--edge)}
-.seg button:hover{background:var(--bg)}.seg button[aria-pressed=true]{background:var(--sel);color:var(--link)}
 /* This page, set like an article title: serif, with a hairline rule beneath it. */
 .card{position:relative;margin:0 0 12px}
 .card .t{font:400 20px/1.3 var(--serif);padding-bottom:4px;border-bottom:1px solid var(--edge);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -39,12 +35,10 @@
 .go:disabled{opacity:.6;cursor:default}
 /* Dashboard: a box like the Main Page's, gray heading over a white body. */
 .dash{display:block;width:100%;margin-top:12px;padding:0;border:1px solid var(--rule);border-radius:0;background:var(--bg);color:var(--ink);cursor:pointer;text-align:left;font:inherit}
-.dash svg{display:none}
 .dash span{display:block}
 .dash b{display:block;padding:3px 10px;background:var(--bg3);border-bottom:1px solid var(--rule);font:700 13.5px/1.6 var(--sans)}
 .dash small{display:block;padding:6px 10px 7px;color:var(--link);font-size:13px}
 .dash:hover small{text-decoration:underline}
-.dash i{display:none}
 .out{margin-top:10px;padding:8px 10px;background:var(--bg2);border:1px solid var(--rule);font-size:13px}.out[hidden]{display:none}.out .il{font:inherit;font-weight:700;color:var(--link);background:none;border:0;padding:0;cursor:pointer}
 .lf{margin-top:10px;padding-top:8px;border-top:1px solid var(--rule);font-size:12.5px;color:var(--ink3)}.lf kbd{font:11px var(--mono);border:1px solid var(--edge);border-radius:2px;background:var(--bg2);padding:0 4px}
 .lf.menus{display:flex;align-items:center;justify-content:flex-start;gap:8px;white-space:nowrap}
@@ -126,7 +120,12 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
       el.style.transition = 'left .25s cubic-bezier(.2,.8,.2,1),top .25s cubic-bezier(.2,.8,.2,1)';
       pos = next; save(); place(el);
     });
-    addEventListener('resize', () => L && place(el));
+    const replace = () => { if (!dragging) place(el); };
+    // Text that appears later (About, errors, the update notice) makes the menu taller: keep it on screen.
+    const grown = new ResizeObserver(replace);
+    grown.observe(el);
+    addEventListener('resize', replace);
+    return () => { grown.disconnect(); removeEventListener('resize', replace); };
   }
 
   let L = null;
@@ -137,6 +136,7 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
     if (!L) return;
     document.removeEventListener('mousedown', L.out, true);
     document.removeEventListener('keydown', L.key, true);
+    L.unplace();
     L.host.remove();
     L = null;
   }
@@ -161,7 +161,7 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
         <div class="row"><button class="btn wide up" title="Open a PDF from your computer">Upload a PDF…</button></div>
         <input type="file" class="file" accept="application/pdf,.pdf" hidden>
         <button class="go"><span>${viewing ? 'Back to the page' : 'Convert this page'}</span><kbd>⌥⇧W</kbd></button>
-        <button class="dash pv"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="8" rx="1.5"/><rect x="11" y="3" width="6" height="5" rx="1.5"/><rect x="11" y="10" width="6" height="7" rx="1.5"/><rect x="3" y="13" width="6" height="4" rx="1.5"/></svg><span><b>Dashboard</b><small>Recently read, your reading and PDFs</small></span><i>→</i></button>
+        <button class="dash pv"><span><b>Dashboard</b><small>Recently read, your reading and PDFs</small></span></button>
         <div class="card out" hidden></div>
         <p class="upd" hidden></p>
         <div class="lf menus"><button class="lnk sc">Shortcuts</button><span>·</span><button class="lnk ab">About</button></div>
@@ -181,7 +181,6 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
       msg(`Couldn't read this page. <button class="il asPdf">Open it as a PDF</button>`);
       $('.asPdf').onclick = () => { send({ type: 'open-viewer', src: location.href }); close(); };
     };
-    // Upload PDF: pick the file here, hand it to the extension, then open the viewer tab.
     $('.up').onclick = () => $('.file').click();
     $('.file').onchange = async (e) => {
       const f = e.target.files && e.target.files[0];
@@ -215,11 +214,18 @@ button:focus-visible{outline:2px solid var(--link);outline-offset:1px}
     document.addEventListener('keydown', key, true);
     L = { host, sh, out, key };
     document.documentElement.appendChild(host);
-    placeable($('.p'), $('.hd'), sh);
+    L.unplace = placeable($('.p'), $('.hd'), sh);
     $('.go').focus({ preventScroll: true });
   }
 
-  window.__wikifyLauncher = { toggle: () => (L ? close() : open().catch((e) => console.warn('[wikify]', e))) };
+  let opening = false; // open() waits on storage before L is set
+  const toggle = () => {
+    if (L) return close();
+    if (opening) return;
+    opening = true;
+    open().catch((e) => console.warn('[wikify]', e)).finally(() => { opening = false; });
+  };
+  window.__wikifyLauncher = { toggle };
   chrome.storage.onChanged.addListener((c, area) => {
     if (area !== 'local' || !c.theme || !L) return;
     theme = c.theme.newValue || 'auto';

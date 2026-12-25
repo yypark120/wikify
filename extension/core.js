@@ -7,11 +7,7 @@ self.WikifyCore = (() => {
   const squash = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const words = (s) => (String(s).trim().match(/\S+/g) || []).length;
-  const fmtDate = (d, utc) => {
-    try {
-      return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', ...(utc ? { timeZone: 'UTC' } : {}) });
-    } catch (_) { return d.toDateString(); }
-  };
+  const fmtDate = (d, utc) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', ...(utc ? { timeZone: 'UTC' } : {}) });
   const parseDate = (s) => {
     if (!s) return null;
     if (s instanceof Date) return isNaN(s) ? null : s;
@@ -106,7 +102,6 @@ self.WikifyCore = (() => {
         if (!mm) return;
         const holder = doc.createElement('div');
         holder.innerHTML = mm;
-        if (!holder.firstChild) return;
         const tag = WikifyTeX.tag(u.tex);
         if (tag && u.display) {
           const wrap = doc.createElement('div');
@@ -307,7 +302,7 @@ self.WikifyCore = (() => {
     // (broken <ul><li><b>Title</b></li><p>…</p>…) -> subsections (before heading normalization!)
     const titled = (li) => { const f = li.firstElementChild; return f && /^(STRONG|B)$/.test(f.tagName) && squash(f.textContent).length < 80 && squash(li.textContent).startsWith(squash(f.textContent)); };
     content.querySelectorAll('ul, ol').forEach((list) => {
-      if (!list.isConnected) return;
+      if (!content.contains(list)) return; // `content` itself is detached, so isConnected is no use
       const kids = [...list.children];
       const spilled = kids.some((c) => /^(P|DIV|H\d)$/.test(c.tagName));
       const sections = kids.filter((c) => c.tagName === 'LI' && titled(c) && c.querySelector('p')).length >= 2;
@@ -502,7 +497,6 @@ self.WikifyCore = (() => {
     const NAME_OUTLET = /^[\p{Lu}][\p{L} .'’-]{2,40}\s[|/]\s[\p{L}0-9 .&'’-]{2,40}$/u;
     const CREDIT = /(getty images|ap photo|\bafp\b|reuters|shutterstock|for npr|\/\s?getty|via getty|courtesy of|photo(graph)? by|illustration by|image:|photo:|credit:|crédit\s*:|foto:|bild:|quelle:|fuente:|fonte:|crédito:|写真:|撮影:|사진[:=]|출처:|\bimagn\b|alamy|\bepa\b|pool photo|\bdpa\b|\befe\b|\bansa\b|\bkyodo\b)/i;
     [...content.children].forEach((b) => {
-      if (!inContent(b)) return;
       const t = squash(b.textContent);
       const isCap = b.tagName === 'FIGCAPTION' || (b.tagName === 'P' && NAME_OUTLET.test(t)) || (b.tagName === 'P' && t.length < 140 && CREDIT.test(t) && !/[.!?]["”]?$/.test(t.replace(/(images|photo|reuters|afp|epa)$/i, '')));
       if (!isCap) return;
@@ -993,7 +987,6 @@ self.WikifyCore = (() => {
         r.addEventListener('change', () => {
           prefs[key] = v;
           applyPrefs();
-          if (key === 'theme' && opts.onTheme) opts.onTheme(v);
           if (opts.onPrefs) opts.onPrefs({ ...prefs });
         });
         lb.append(r, el('span', null, text));

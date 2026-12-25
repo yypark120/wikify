@@ -45,7 +45,8 @@
   const style = document.createElement('style');
   style.textContent = self.__WIKIFY_CSS || '';
 
-  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  // With the toolbar menu open, Esc belongs to the menu (launcher.js).
+  const onKey = (e) => { if (e.key === 'Escape' && !document.getElementById('__wikify_launcher__')) { e.stopPropagation(); close(); } };
   function close() {
     window.removeEventListener('keydown', onKey, true);
     host.remove();

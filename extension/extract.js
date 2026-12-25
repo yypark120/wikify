@@ -208,7 +208,6 @@ self.WikifyExtract = function WikifyExtract(doc, pageUrl) {
   const h1 = liveH1s.find((h) => h.length >= 4 && h.length <= 200 && titles.some((t) => t.startsWith(h.toLowerCase())));
   const ldOk = ld.headline && (!h1 || squash(decode(ld.headline)).toLowerCase().includes(h1.toLowerCase().slice(0, 20)));
   input.title = squash(decode((ldOk && ld.headline) || h1 || ld.headline || article.title || meta('og:title') || doc.title));
-  input.rawTitles = [article.title, meta('og:title'), doc.title].map(squash).filter(Boolean);
   input.byline = squash(
     (citationAuthors.length ? citationAuthors.slice(0, 6).join(', ') + (citationAuthors.length > 6 ? ' et al.' : '') : '') ||
     article.byline || (ld.authors || []).join(', ') ||

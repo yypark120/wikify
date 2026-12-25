@@ -29,8 +29,7 @@ const FURNITURE = /(advertis|subscribe|newsletter|sign up|sign in|log in|cookie|
 function runOne(id) {
   const meta = JSON.parse(fs.readFileSync(path.join(FIX, id + '.json'), 'utf8'));
   const html = fs.readFileSync(path.join(FIX, id + '.html'), 'utf8');
-  const vc = new VirtualConsole();
-  const dom = new JSDOM(html, { url: meta.url, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vc });
+  const dom = new JSDOM(html, { url: meta.url, runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: new VirtualConsole() });
   const w = dom.window;
   w.Element.prototype.scrollTo = function () {};
   w.matchMedia = () => ({ matches: false });
@@ -65,8 +64,7 @@ function runOne(id) {
   if (wantHtml) {
     fs.mkdirSync(OUT, { recursive: true });
     const css = w.__WIKIFY_CSS
-      .replace('position: fixed;\n  inset: 0;', 'position: relative;')
-      .replace(/calc\(100vh - 82px\)/g, 'none');
+      .replace('position: fixed;\n  inset: 0;', 'position: relative;');
     fs.writeFileSync(path.join(OUT, id + '.html'),
       `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}${css}.bar,.toc{position:static!important}</style></head><body>${root.outerHTML}</body></html>`);
   }
@@ -94,3 +92,4 @@ for (const id of list) {
   if (r.sus.length) { console.log('suspect:'); r.sus.slice(0, 20).forEach((s) => console.log('   ? ' + s)); }
 }
 console.log(`\n${list.length - fails}/${list.length} converted`);
+if (fails) process.exitCode = 1;
