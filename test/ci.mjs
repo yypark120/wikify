@@ -354,8 +354,15 @@ function parsePdf(bytes, fileName, extra) {
   const viewer = fs.readFileSync(path.join(EXT, 'viewer.js'), 'utf8');
   const named = /export\s*\{[^}]*\bcreateWorker\b/.test(esm);
   assert(named || /mod\.default/.test(viewer), 'viewer.js must read createWorker from the default export');
-  for (const f of ['worker.min.js', 'tesseract-core-lstm.wasm.js', 'eng.traineddata.gz']) {
+  for (const f of ['worker.min.js', 'eng.traineddata.gz']) {
     assert(fs.existsSync(path.join(EXT, 'vendor/tesseract', f)), `missing vendored OCR file ${f}`);
+  }
+  // corePath must stay a folder: the library then picks one of these three by CPU feature, so all of
+  // them have to be there, unchanged from the locked npm package
+  assert(/corePath: chrome\.runtime\.getURL\('vendor\/tesseract'\)/.test(viewer), 'viewer.js must pass the OCR core folder, not one core file');
+  const coreDir = path.dirname(require.resolve('tesseract.js-core/package.json'));
+  for (const f of ['lstm', 'simd-lstm', 'relaxedsimd-lstm'].map((n) => `tesseract-core-${n}.wasm.js`)) {
+    assert(fs.readFileSync(path.join(EXT, 'vendor/tesseract', f)).equals(fs.readFileSync(path.join(coreDir, f))), `vendored ${f} differs from tesseract.js-core`);
   }
 }
 

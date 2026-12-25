@@ -90,7 +90,8 @@ async function render(bytes, { fileName, sourceHref }) {
       const codes = await ocrLangs();
       const mod = await import('./vendor/tesseract/tesseract.esm.min.js');
       const createWorker = mod.createWorker || (mod.default && mod.default.createWorker);
-      const base = { workerBlobURL: false, workerPath: chrome.runtime.getURL('vendor/tesseract/worker.min.js'), corePath: chrome.runtime.getURL('vendor/tesseract/tesseract-core-lstm.wasm.js') };
+      // corePath is a folder, so the library picks the relaxed-SIMD, SIMD or plain core this browser supports
+      const base = { workerBlobURL: false, workerPath: chrome.runtime.getURL('vendor/tesseract/worker.min.js'), corePath: chrome.runtime.getURL('vendor/tesseract') };
       const local = { ...base, langPath: chrome.runtime.getURL('vendor/tesseract'), cacheMethod: 'none' };
       if (codes.length === 1 && codes[0] === 'eng') ocrWorker = await createWorker('eng', 1, local);
       else {
