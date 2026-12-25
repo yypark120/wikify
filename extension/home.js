@@ -4,7 +4,6 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const num = (n) => n.toLocaleString('en-US');
-  const day = (ts) => new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return ''; } };
   const viewerFor = (u) => chrome.runtime.getURL('viewer.html') + '?src=' + encodeURIComponent(u);
 
@@ -23,6 +22,7 @@
 
   $('shortcutsLink').onclick = () => chrome.runtime.sendMessage({ type: 'open-shortcuts' }).catch(() => {});
 
+  const sinceText = $('since').textContent;
   function render(history) {
     const words = history.reduce((s, h) => s + (h.words || 0), 0);
     const minutes = Math.round(words / 230);
@@ -30,7 +30,10 @@
     $('cWords').textContent = words >= 10000 ? Math.round(words / 1000) + 'k' : num(words);
     $('cHours').textContent = minutes >= 120 ? (minutes / 60).toFixed(1).replace(/\.0$/, '') : num(minutes);
     $('cHoursLab').textContent = minutes >= 120 ? 'hours of reading' : 'minutes of reading';
-    if (history.length) $('since').textContent = `Reading since ${new Date(Math.min(...history.map((h) => h.ts))).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}. Open a PDF below, or press ⌥⇧W on any web page.`;
+    // core.js keeps the last 60 reads, so once the list is full the counts are not all-time totals.
+    const first = history.length && new Date(Math.min(...history.map((h) => h.ts))).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+    const lead = history.length >= 60 ? `Counts cover your last 60 reads, back to ${first}` : `Reading since ${first}`;
+    $('since').textContent = history.length ? `${lead}. Open a PDF below, or press ⌥⇧W on any web page.` : sinceText;
 
     $('recentEmpty').hidden = history.length > 0;
     $('recentCount').textContent = history.length ? `Last ${Math.min(history.length, 8)}` : '';
@@ -40,7 +43,7 @@
       const href = h.kind === 'pdf' ? (web ? viewerFor(h.url) : '') : h.url;
       const title = href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(h.title || 'Untitled')}</a>` : `<span class="na" title="A local file. Drop it here again to reread it.">${esc(h.title || 'Untitled')}</span>`;
       const where = h.kind === 'pdf' && !web ? 'Local PDF' : hostOf(h.url);
-      return `<li data-ts="${h.ts}"><span class="k ${h.kind === 'pdf' ? 'pdf' : 'page'}">${h.kind === 'pdf' ? 'PDF' : 'WEB'}</span>${title}<span class="m">${esc(where)}${h.words ? ' · ' + num(h.words) + ' words' : ''}</span><span class="d">${day(h.ts)}</span><button class="rm" type="button" title="Remove from this list" aria-label="Remove ${esc(h.title || 'Untitled')} from recently read">×</button></li>`;
+      return `<li data-ts="${h.ts}">${title}<span class="m">${esc(where)}${h.words ? ' · ' + num(h.words) + ' words' : ''}</span><button class="rm" type="button" title="Remove from this list" aria-label="Remove ${esc(h.title || 'Untitled')} from recently read">×</button></li>`;
     }).join('');
 
     $('recentClear').hidden = !history.length;

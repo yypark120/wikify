@@ -188,7 +188,8 @@ async function openFile(file, href) {
 async function openUrl(src) {
   let url;
   try { url = new URL(src); } catch (_) { status('Not a valid address.', { bad: true, sub: src }); return; }
-  const fileName = decodeURIComponent(url.pathname.split('/').pop() || 'document.pdf');
+  let fileName = url.pathname.split('/').pop() || 'document.pdf';
+  try { fileName = decodeURIComponent(fileName); } catch (_) { /* a stray % in the path: keep it as written */ }
   status('Downloading PDF…', { sub: url.href });
   const retry = { label: 'Try again', quiet: true, run: () => openUrl(src) };
   const fail = async (e) => {
@@ -234,7 +235,11 @@ async function openUrl(src) {
     try { res = await fetch(url.href, { credentials: 'omit' }); } catch (e) { return fail(e); }
   }
   if (!res.ok) return fail(new Error(`HTTP ${res.status}`));
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bytes;
+  try { bytes = new Uint8Array(await res.arrayBuffer()); } catch (e) {
+    status('Couldn\'t download this PDF.', { bad: true, sub: `${String((e && e.message) || e)} — the download was interrupted.`, action: retry });
+    return;
+  }
   await render(bytes, { fileName, sourceHref: url.href });
 }
 
@@ -250,10 +255,13 @@ async function openInNewTab(f) {
     await new Promise((res, rej) => { const tx = db.transaction('uploads', 'readwrite'); tx.objectStore('uploads').put({ blob: f.slice(0, f.size, 'application/pdf'), name: f.name, at: Date.now() }, id); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
     db.close();
     await chrome.tabs.create({ url: chrome.runtime.getURL('viewer.html') + '?upload=' + encodeURIComponent(id) });
-    $('file').value = '';
   } catch (_) { openFile(f); }
 }
-$('file').addEventListener('change', (e) => (onDashboard() ? openInNewTab(e.target.files[0]) : openFile(e.target.files[0])));
+$('file').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  e.target.value = ''; // so choosing the same file again still fires 'change'
+  if (onDashboard()) openInNewTab(f); else openFile(f);
+});
 const drop = $('drop');
 ['dragenter', 'dragover'].forEach((t) => window.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => window.addEventListener(t, (e) => { e.preventDefault(); if (t === 'drop' || e.target === document.documentElement) drop.classList.remove('over'); }));

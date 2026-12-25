@@ -40,7 +40,7 @@ for (const f of files) {
     try {
       input = await pdfToInput(pdfjs, new Uint8Array(fs.readFileSync(path.join(dir, f))), { fileName: f, makeCanvas: (w, h) => createCanvas(w, h), standardFontDataUrl: path.resolve('node_modules/pdfjs-dist/standard_fonts') + '/', ocr });
     } finally { if (worker) await worker.terminate(); }
-  } catch (e) { console.log(`✗ ${f}: ${e.message}`); continue; }
+  } catch (e) { console.log(`✗ ${f}: ${e.message}`); process.exitCode = 1; continue; }
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', virtualConsole: new VirtualConsole() });
   const w = dom.window;
   w.matchMedia = () => ({ matches: false });
@@ -62,7 +62,7 @@ for (const f of files) {
   console.log(`short paragraphs (${shorts.length}):`, shorts.slice(0, 12).map((b) => JSON.stringify(cut(squash(b.textContent), 40))).join(' '));
   if (wantHtml) {
     fs.mkdirSync(path.join(here, 'out'), { recursive: true });
-    const css = w.__WIKIFY_CSS.replace('position: fixed;\n  inset: 0;', 'position: relative;').replace(/calc\(100vh - 82px\)/g, 'none');
+    const css = w.__WIKIFY_CSS.replace('position: fixed;\n  inset: 0;', 'position: relative;');
     fs.writeFileSync(path.join(here, 'out', f.replace(/\.pdf$/, '.html')),
       `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}${css}.bar,.toc{position:static!important}</style></head><body>${root.outerHTML}</body></html>`);
   }

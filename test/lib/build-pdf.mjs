@@ -8,14 +8,13 @@ export function buildPdf(pagesSpec) {
   const fontBoldId = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'); // 4
   const pageIds = [];
   for (const spec of pagesSpec) {
-    const xobjs = [];
+    let xobjDict = '';
     if (spec.image) {
       const imgId = addObj([`<< /Type /XObject /Subtype /Image /Width ${spec.image.w} /Height ${spec.image.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${spec.image.buf.length} >>\nstream\n`, spec.image.buf, '\nendstream']);
-      xobjs.push(`/Im0 ${imgId} 0 R`);
+      xobjDict = ` /XObject << /Im0 ${imgId} 0 R >>`;
     }
     const stream = spec.stream;
     const contentId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}endstream`);
-    const xobjDict = xobjs.length ? ` /XObject << ${xobjs.join(' ')} >>` : '';
     const pageId = addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontRegId} 0 R /F2 ${fontBoldId} 0 R >>${xobjDict} >> /Contents ${contentId} 0 R >>`);
     pageIds.push(pageId);
   }
